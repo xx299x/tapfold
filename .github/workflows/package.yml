@@ -26,6 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo fmt --check
+          node --test tests/windows.mjs
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           grep -Fx "AppVersion=$version" packaging/windows.iss
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
@@ -59,7 +60,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdbus-1-dev libxkbcommon-dev fonts-noto-cjk desktop-file-utils dbus-daemon
+          sudo apt-get install -y libdbus-1-dev libgdk-pixbuf-2.0-dev librsvg2-common libxkbcommon-dev fonts-noto-cjk desktop-file-utils dbus-daemon
           desktop-file-validate packaging/tapfold.desktop
       - name: Set up stable Rust
         run: |

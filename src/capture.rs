@@ -25,7 +25,8 @@ pub(crate) fn resolve(keys: &[String], layout: &[String]) -> Result<String> {
         [one] => {
             let k = normalized(one);
             ensure!(
-                matches!(k, "alt" | "super" | "caps" | "spc")
+                is_modifier(k)
+                    || matches!(k, "caps" | "spc")
                     || (editable(k) && layout.iter().any(|s| s == k)),
                 "该键不能单独切层，请换一个键或按组合键"
             );
@@ -33,7 +34,9 @@ pub(crate) fn resolve(keys: &[String], layout: &[String]) -> Result<String> {
         }
         [one, two] => {
             let (mut a, mut b) = (normalized(one), normalized(two));
-            if (a == "spc" && b == "caps") || (is_modifier(a) && (!is_modifier(b) || b == "super"))
+            if (a == "spc" && b == "caps")
+                || (is_modifier(a)
+                    && (!is_modifier(b) || combo_title(&format!("{b}+{a}")).is_some()))
             {
                 std::mem::swap(&mut a, &mut b);
             }
@@ -59,7 +62,7 @@ impl Chord {
         if down {
             if !self.held.iter().any(|k| k == key) {
                 self.held.push(key.into());
-                if self.keys.len() < 3 {
+                if self.keys.len() < 4 {
                     self.keys.push(key.into());
                 }
             }
@@ -121,6 +124,11 @@ impl Capture {
     }
 
     pub fn poll(&mut self, input: &cpui::Input, layout: &[String]) -> Result<Option<String>> {
+        self.poll_keys(input)?
+            .map(|keys| resolve(&keys, layout))
+            .transpose()
+    }
+    pub fn poll_keys(&mut self, input: &cpui::Input) -> Result<Option<Vec<String>>> {
         #[cfg(target_os = "linux")]
         if self.devices.is_empty() {
             // Without evdev access CPUI reports key presses and the modifiers held at that time.
@@ -149,7 +157,7 @@ impl Capture {
                         keys.push(modifier.into());
                     }
                 }
-                return resolve(&keys, layout).map(Some);
+                return Ok(Some(keys));
             }
             return Ok(None);
         }
@@ -166,7 +174,7 @@ impl Capture {
                 }
                 let name = linux_key(event.code()).unwrap_or("未知键");
                 if self.chord.change(name, event.value() == 1) {
-                    return resolve(&self.chord.keys, layout).map(Some);
+                    return Ok(Some(self.chord.keys.clone()));
                 }
             }
         }
@@ -177,7 +185,7 @@ impl Capture {
             for &(key, _, vk) in KEY_CODES {
                 let down = now[vk] & 128 != 0;
                 if down != (self.previous[vk] & 128 != 0) && self.chord.change(key, down) {
-                    return resolve(&self.chord.keys, layout).map(Some);
+                    return Ok(Some(self.chord.keys.clone()));
                 }
             }
             self.previous = now;
@@ -294,6 +302,39 @@ fn linux_key(code: u16) -> Option<&'static str> {
         .iter()
         .find(|entry| entry.1 == code)
         .map(|entry| entry.0)
+}
+
+pub fn shortcut(keys: &[String], layout: &[String]) -> Result<(String, String)> {
+    let mut parts = keys.to_vec();
+    if parts.len() > 1
+        && MODIFIERS
+            .iter()
+            .any(|m| m.0 == normalized(&parts[parts.len() - 1]))
+    {
+        // CPUI reports the typed key first and its held modifiers afterwards.
+        if let Some(pos) = parts
+            .iter()
+            .rposition(|key| !MODIFIERS.iter().any(|m| m.0 == normalized(key)))
+        {
+            let main = parts.remove(pos);
+            parts.push(main);
+        }
+    }
+    let key = parts.pop().ok_or_else(|| anyhow::anyhow!("请按下快捷键"))?;
+    ensure!(
+        layout.contains(&key) && crate::profile::bindable(&key),
+        "请选择其他按键"
+    );
+    let trigger = if parts.is_empty() {
+        "base".into()
+    } else {
+        resolve(&parts, layout)?
+    };
+    ensure!(
+        !crate::profile::held_key(&trigger, &key),
+        "目标键已用作触发键"
+    );
+    Ok((trigger, key))
 }
 
 #[cfg(test)]

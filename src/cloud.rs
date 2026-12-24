@@ -15,7 +15,7 @@ pub enum Job {
 }
 pub enum Reply {
     Uploaded(String, Profile),
-    Downloaded(String, Profile),
+    Downloaded(String, Profile, Option<Box<Profile>>),
     Forgotten,
 }
 
@@ -203,15 +203,54 @@ impl<'a> Api<'a> {
             ensure!(doc["id"] == id, "返回的 Gist ID 不匹配");
             etag = tag;
             let file = &doc["files"][&name];
+            if matches!(job, Job::Download) {
+                let source = if file.is_null() {
+                    None
+                } else {
+                    ensure!(file["truncated"] != true, "云端配置过大，已拒绝读取");
+                    let raw: Profile =
+                        serde_json::from_str(file["content"].as_str().context("云端文件缺失")?)?;
+                    raw.validate()?;
+                    Some(Box::new(raw))
+                };
+                let mut merged = source.as_deref().unwrap_or(&state.profile).clone();
+                // Only explicitly shared names cross OS boundaries. Never parse
+                // the other OS's keyboard layout or accept launch targets.
+                let other = if OS == "linux" {
+                    "tapfold-windows.json"
+                } else {
+                    "tapfold-linux.json"
+                };
+                let sibling = &doc["files"][other];
+                let mut imported = false;
+                if sibling["truncated"] != true
+                    && let Some(content) = sibling["content"].as_str()
+                    && let Ok(value) = serde_json::from_str::<Value>(content)
+                    && let Some(windows) = value["windows"].as_object()
+                {
+                    for (key, v) in windows {
+                        if let Some(display) = v.as_str().filter(|s| !s.is_empty())
+                            && let std::collections::btree_map::Entry::Vacant(entry) =
+                                merged.windows.entry(key.clone())
+                        {
+                            entry.insert(display.to_owned());
+                            imported = true;
+                        }
+                    }
+                }
+                ensure!(
+                    source.is_some() || imported,
+                    "云端没有本系统方案或可导入的收藏"
+                );
+                merged.validate()?;
+                return Ok(Reply::Downloaded(id.into(), merged, source));
+            }
             if !file.is_null() {
                 ensure!(file["truncated"] != true, "云端配置过大，已拒绝读取");
                 let remote: Profile =
                     serde_json::from_str(file["content"].as_str().context("云端文件缺失")?)
                         .context("云端配置格式错误")?;
                 remote.validate()?;
-                if matches!(job, Job::Download) {
-                    return Ok(Reply::Downloaded(id.into(), remote));
-                }
                 if remote == state.profile {
                     return Ok(Reply::Uploaded(id.into(), remote));
                 }
@@ -311,7 +350,7 @@ mod tests {
         let api = Api::new(&url, "mock");
         assert!(matches!(api.sync(Job::Upload,&state,"")?,Reply::Uploaded(id,_) if id==ID));
         assert!(
-            matches!(api.sync(Job::Download,&state,ID)?,Reply::Downloaded(_,p) if p==state.profile)
+            matches!(api.sync(Job::Download,&state,ID)?,Reply::Downloaded(_,p,_) if p==state.profile)
         );
         let seen = t.join().unwrap();
         assert!(seen[0].0.starts_with("get /gists?per_page=100&page=1 "));
@@ -342,7 +381,7 @@ mod tests {
         ]);
         let api = Api::new(&url, "mock");
         api.sync(Job::Upload, &state, "")?;
-        assert!(matches!(api.sync(Job::Download,&state,"")?,Reply::Downloaded(id,_) if id==ID));
+        assert!(matches!(api.sync(Job::Download,&state,"")?,Reply::Downloaded(id,_,_) if id==ID));
         let requests = t.join().unwrap();
         assert!(requests[2].0.starts_with("patch /gists/"));
         assert!(requests[2].1["files"][other].is_null());
@@ -350,6 +389,31 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn shared_names_cross_platform_without_copying_keys_or_launch_targets() -> Result<()> {
+        let other = if OS == "linux" {
+            "tapfold-windows.json"
+        } else {
+            "tapfold-linux.json"
+        };
+        let favorite_id = "b".repeat(32);
+        let sibling = json!({"windows":{(favorite_id.as_str()):"Notes","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":""},"space":{"a":"del"},"command":"private"});
+        let mut data = doc(&State::default().profile);
+        data["files"][other] = json!({"content":sibling.to_string()});
+        let (url, worker) = server(vec![data]);
+        let Reply::Downloaded(_, profile, baseline) =
+            Api::new(&url, "mock").sync(Job::Download, &State::default(), ID)?
+        else {
+            panic!()
+        };
+        assert_eq!(profile.windows.len(), 1);
+        assert_eq!(profile.windows[&favorite_id], "Notes");
+        assert_eq!(profile.space, State::default().profile.space);
+        assert!(baseline.unwrap().windows.is_empty());
+        assert!(!serde_json::to_string(&profile)?.contains("private"));
+        worker.join().unwrap();
+        Ok(())
+    }
     #[test]
     fn paginated_ambiguous_accounts_do_not_write() {
         let mut second = doc(&State::default().profile);

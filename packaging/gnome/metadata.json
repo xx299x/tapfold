@@ -3,5 +3,5 @@
   "name": "Tapfold",
   "description": "Focus, cycle and arrange windows for Tapfold keyboard mappings",
   "shell-version": ["48", "49", "50"],
-  "version": 2
+  "version": 3
 }

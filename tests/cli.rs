@@ -125,7 +125,13 @@ fn missing_window_service_never_starts_an_application() {
     );
     let path = home.join("tapfold/linux.json");
     let mut state: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    state["commands"]["base:f8"]["command"] = json!("touch \"$XDG_CONFIG_HOME/launched\"");
+    let id = state["profile"]["base"]["f8"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("window:")
+        .unwrap()
+        .to_owned();
+    state["favorites"][&id]["target"]["command"] = json!("touch \"$XDG_CONFIG_HOME/launched\"");
     std::fs::write(path, state.to_string()).unwrap();
 
     // A live bus with no GNOME Shell returns ServiceUnknown. This used to
@@ -137,7 +143,7 @@ fn missing_window_service_never_starts_an_application() {
             .env("XDG_DATA_DIRS", home)
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
-            .args(["--", env!("CARGO_BIN_EXE_tapfold"), "run-local"])
+            .args(["--", env!("CARGO_BIN_EXE_tapfold"), "window-key"])
             .arg(keys.len().to_string())
             .arg(key.to_string())
             .output()
@@ -277,4 +283,140 @@ fn peripheral_cli_scopes_edits_to_the_device_and_validates_outputs() {
             .len(),
         1
     );
+}
+
+#[test]
+fn favorites_protect_existing_actions_and_survive_unbinding() {
+    let dir = tempfile::tempdir().unwrap();
+    let call = |args: &[&str], ok| run(dir.path(), args, "", ok);
+    call(&["bind", "spc", "1", "--app", "editor.desktop"], true);
+    let initial = call(&["window", "favorites"], true);
+    let id = initial["favorites"][0]["id"].as_str().unwrap();
+    assert_eq!(initial["collector"], json!(["Space + F1"]));
+    call(&["window", "bind", "spc", "e", id], false);
+    call(&["window", "bind", "spc", "e", id, "--replace"], true);
+    call(&["window", "bind", "spc+alt", "2", id], true);
+    call(&["unbind", "spc", "1"], true);
+    call(&["window", "rename", id, "Private name"], true);
+    let profile = call(&["config", "get"], true);
+    assert!(!profile.to_string().contains("Private name"));
+    let action = format!("window:{id}");
+    call(&["mouse", "bind", "base", "Side", &action, "tap"], true);
+    call(&["pad", "bind", "base", "A", &action, "tap"], true);
+    assert_eq!(
+        call(&["window", "favorites"], true)["favorites"][0]["keys"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    call(&["window", "remove", id], false);
+    call(&["window", "share", id, "on"], true);
+    assert_eq!(
+        call(&["config", "get"], true)["windows"][id],
+        "Private name"
+    );
+    call(&["window", "remove", id, "--detach"], true);
+    assert!(!call(&["config", "get"], true).to_string().contains(id));
+    call(&["window", "bind", "spc", "1", id], false);
+}
+
+#[test]
+fn foreground_helper_and_manual_picker_use_the_same_local_binding() {
+    use dbus::{
+        blocking::Connection,
+        channel::{MatchingReceiver, Sender},
+        message::MatchRule,
+    };
+    use std::{
+        io::{BufRead, BufReader},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    };
+    // Create a private bus even when a real desktop is running.
+    let mut daemon = Command::new("dbus-daemon")
+        .args(["--session", "--nofork", "--print-address=1"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut address = String::new();
+    BufReader::new(daemon.stdout.take().unwrap())
+        .read_line(&mut address)
+        .unwrap();
+    let bus = Connection::new_address(address.trim()).unwrap();
+    bus.request_name("org.gnome.Shell", false, false, true)
+        .unwrap();
+    let done = Arc::new(AtomicBool::new(false));
+    let stop = done.clone();
+    let worker = std::thread::spawn(move || {
+        let mut reads = 0;
+        let mut calls = 0;
+        bus.start_receive(MatchRule::new_method_call(),Box::new(move |msg,bus|{
+            let reply=match &*msg.member().unwrap(){
+                "Windows"=>{
+                    if msg.read1::<bool>().unwrap(){
+                        reads+=1;
+                        if reads==1 {r#"[{"id":"ab:2","desktop":"notes.desktop","title":""}]"#}
+                        else { "[]" }
+                    }else{
+                        r#"[{"id":"ab:1","desktop":"notes.desktop","title":"private title"},{"id":"ab:2","desktop":"notes.desktop","title":"other"}]"#
+                    }
+                }
+                "Feedback"=>"ok",
+                "Focus"=>{
+                    let (desktop,id)=msg.read2::<String,String>().unwrap();
+                    assert_eq!(desktop,"notes.desktop");
+                    assert_eq!(id,if calls==0{"ab:1"}else{"ab:2"});
+                    calls+=1;
+                    "focused"
+                }
+                _=>panic!("unexpected call"),
+            };
+            bus.send(msg.method_return().append1(reply)).unwrap();
+            true
+        }));
+        while !stop.load(Ordering::Relaxed) {
+            bus.process(Duration::from_millis(20)).unwrap();
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let call = |args: &[&str], success| {
+        let out = Command::new(env!("CARGO_BIN_EXE_tapfold"))
+            .env("XDG_CONFIG_HOME", dir.path())
+            .env("DBUS_SESSION_BUS_ADDRESS", address.trim())
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), success, "{args:?} {out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap_or(Value::Null)
+    };
+    assert_eq!(call(&["window", "list"], true)[0]["id"], "ab:1");
+    let added = call(&["window", "add", "ab:1"], true);
+    let id = added["id"].as_str().unwrap();
+    assert_eq!(call(&["window", "add", "ab:1"], true)["id"], id);
+    assert_eq!(
+        call(&["window", "favorites"], true)["favorites"][0]["keys"],
+        json!([])
+    );
+    call(&["window", "bind", "spc", "1", id], true);
+    call(&["window", "recall", id], true);
+    call(&["window", "link", id, "ab:2"], true);
+    let keys = call(&["actions"], true)["keys"].as_array().unwrap().clone();
+    let code = |key: &str| keys.iter().position(|v| v == key).unwrap().to_string();
+    call(&["window-key", &code("spc"), &code("1")], true);
+    call(&["run-local", &code("spc"), &code("1")], false);
+    let saved = std::fs::read_to_string(dir.path().join("tapfold/linux.json")).unwrap();
+    assert!(!saved.contains("private title"));
+    assert!(
+        !call(&["config", "get"], true)
+            .to_string()
+            .contains("notes.desktop")
+    );
+    done.store(true, Ordering::Relaxed);
+    worker.join().unwrap();
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
 }

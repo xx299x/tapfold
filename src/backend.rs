@@ -238,14 +238,16 @@ fn render(state: &State, event: Option<&str>) -> Result<String> {
         if p.layers.iter().any(|l| {
             l.trigger
                 .split_once('+')
-                .is_some_and(|(base, m)| base != "super" && m == modifier)
+                .is_some_and(|(base, m)| !crate::profile::modifier(base) && m == modifier)
         }) {
             keys.extend(sides);
         }
     }
     let keys: Vec<_> = keys.into_iter().collect();
     let mut cfg = String::from("(defcfg process-unmapped-keys yes concurrent-tap-hold yes");
-    if !state.commands.is_empty() {
+    if !state.commands.is_empty()
+        || (0..p.count()).any(|i| p.map(i).values().any(|a| crate::windows::action(a)))
+    {
         cfg.push_str(" danger-enable-cmd yes");
     }
     if let Some(path) = event {
@@ -254,35 +256,41 @@ fn render(state: &State, event: Option<&str>) -> Result<String> {
         ));
     }
     let layout = crate::config::Config::example();
+    let local = |i, key: &str, operation: &str| -> Result<String> {
+        let exe = std::env::current_exe()?;
+        let exe = exe.to_str().context("程序路径不是 UTF-8")?;
+        ensure!(
+            !exe.contains(['"', '\n', '\r']) && !exe.contains("#|") && !exe.contains(";;"),
+            "程序路径含有 Kanata 特殊字符"
+        );
+        let index = |s: &str| {
+            layout
+                .kanata
+                .keys
+                .iter()
+                .position(|k| k == s)
+                .unwrap_or_else(|| {
+                    layout.kanata.keys.len()
+                        + COMBOS.iter().position(|(t, _)| t == s).map_or(0, |n| n + 1)
+                })
+        };
+        Ok(format!(
+            r#"(cmd "{exe}" {operation} {} {})"#,
+            index(p.trigger(i)),
+            index(key)
+        ))
+    };
     let action = |i, key: &str| -> Result<String> {
         let value = p.get(i, key);
+        if crate::windows::action(value) {
+            return local(i, key, "window-key");
+        }
         if value == "local"
             && state
                 .commands
                 .contains_key(&format!("{}:{key}", p.trigger(i)))
         {
-            let exe = std::env::current_exe()?;
-            let exe = exe.to_str().context("程序路径不是 UTF-8")?;
-            ensure!(
-                !exe.contains(['"', '\n', '\r']) && !exe.contains("#|") && !exe.contains(";;"),
-                "程序路径含有 Kanata 特殊字符"
-            );
-            let index = |s: &str| {
-                layout
-                    .kanata
-                    .keys
-                    .iter()
-                    .position(|k| k == s)
-                    .unwrap_or_else(|| {
-                        layout.kanata.keys.len()
-                            + COMBOS.iter().position(|(t, _)| t == s).map_or(0, |n| n + 1)
-                    })
-            };
-            return Ok(format!(
-                r#"(cmd "{exe}" run-local {} {})"#,
-                index(p.trigger(i)),
-                index(key)
-            ));
+            return local(i, key, "run-local");
         }
         output(value)
     };
@@ -312,26 +320,26 @@ fn render(state: &State, event: Option<&str>) -> Result<String> {
             tap
         };
         let mut cases = String::new();
-        for (trigger, condition) in [
-            ("super+shift", "(and (or lmet rmet) (or lsft rsft))"),
-            ("super", "(or lmet rmet)"),
-            ("alt", "(or lalt ralt)"),
-        ] {
-            if let Some(i) = p.find(trigger)
-                && !p.get(i, key).is_empty()
-            {
-                let fallback = if trigger == "super+shift" {
-                    "lctl rctl lalt ralt"
-                } else if trigger == "super" {
-                    "lctl rctl lalt ralt lsft rsft"
+        // Match the entire set of active modifiers so Ctrl+Shift+A never
+        // falls through to an unrelated Ctrl+A action.
+        for i in (BASE + 1..p.count())
+            .filter(|i| crate::profile::global(p.trigger(*i)) && !p.get(*i, key).is_empty())
+        {
+            let trigger = p.trigger(i);
+            let mut required = String::new();
+            let mut excluded = Vec::new();
+            for (m, _, sides) in MODIFIERS {
+                if trigger.split('+').any(|part| part == m) {
+                    required.push_str(&format!(" (or {} {})", sides[0], sides[1]));
                 } else {
-                    "lctl rctl lmet rmet lsft rsft"
-                };
-                cases.push_str(&format!(
-                    " ((and {condition} (or {fallback}))) {primary} break ({condition}) {} break",
-                    action(i, key)?
-                ));
+                    excluded.extend(sides);
+                }
             }
+            cases.push_str(&format!(
+                " ((and{required} (not (or {})))) {} break",
+                excluded.join(" "),
+                action(i, key)?
+            ));
         }
         if !cases.is_empty() {
             primary = format!("(switch{cases} () {primary} break)");
@@ -339,9 +347,7 @@ fn render(state: &State, event: Option<&str>) -> Result<String> {
         cfg.push_str(&format!(" {primary}"));
     }
     cfg.push_str(")\n");
-    for i in (0..p.count())
-        .filter(|i| *i != BASE && !matches!(p.trigger(*i), "super" | "super+shift" | "alt"))
-    {
+    for i in (0..p.count()).filter(|i| *i != BASE && !crate::profile::global(p.trigger(*i))) {
         cfg.push_str(&format!("(deflayer layer{i}"));
         for &key in &keys {
             cfg.push(' ');
@@ -358,7 +364,7 @@ fn render(state: &State, event: Option<&str>) -> Result<String> {
 
 // Kanata passes two numeric key positions. Only this account's local settings
 // can supply the command, never a string received through the portable profile.
-pub fn run_local(trigger: usize, key: usize) -> Result<()> {
+pub fn run_local(trigger: usize, key: usize, window: bool) -> Result<()> {
     let keys = crate::config::Config::example().kanata.keys;
     let layer = if trigger > keys.len() {
         COMBOS
@@ -372,11 +378,19 @@ pub fn run_local(trigger: usize, key: usize) -> Result<()> {
         keys.get(trigger).context("未知触发键")?
     };
     let key = keys.get(key).context("未知按键")?;
-    let state = State::load(&crate::profile::root()?)?.context("未设置本机命令")?;
+    let root = crate::profile::root()?;
+    let state = State::load(&root)?.context("未设置本机命令")?;
+    if window {
+        let i = state.profile.find(layer).context("键层不存在")?;
+        return crate::windows::execute(&state, state.profile.get(i, key));
+    }
     let cmd = state
         .commands
         .get(&format!("{layer}:{key}"))
         .context("此键未设置本机命令")?;
+    run_target(cmd)
+}
+pub fn run_target(cmd: &crate::applications::Local) -> Result<()> {
     #[cfg(target_os = "linux")]
     let desktop = match cmd {
         crate::applications::Local::App(app) => app.desktop.as_str(),
@@ -385,6 +399,14 @@ pub fn run_local(trigger: usize, key: usize) -> Result<()> {
     let cmd = match cmd {
         crate::applications::Local::Script(cmd) => cmd,
         crate::applications::Local::App(app) => {
+            ensure!(
+                !app.desktop.is_empty() || !app.class.is_empty(),
+                "请先绑定一个窗口"
+            );
+            #[cfg(windows)]
+            if !app.desktop.is_empty() {
+                return crate::windows::activate(app);
+            }
             #[cfg(target_os = "linux")]
             {
                 use crate::applications::gnome;
@@ -722,6 +744,7 @@ mod layer_tests {
         let dir = tempfile::tempdir()?;
         validate(dir.path(), &cfg)?;
         state.commands.clear();
+        state.profile.set(0, "f1", "");
         assert!(!render(&state, None)?.contains("danger-enable-cmd"));
         state.profile.layers[0].trigger = "a) (cmd fake)".into();
         assert!(render(&state, None).is_err());

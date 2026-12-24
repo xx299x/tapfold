@@ -110,7 +110,13 @@ impl Panel {
     pub fn sidebar(&mut self, ui: &mut Ui<'_>, c: &mut Controls) {
         self.layers.sidebar(ui, c, &mut self.selected);
     }
-    pub fn show(&mut self, ui: &mut Ui<'_>, devices: &mut Devices, c: &mut Controls) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        devices: &mut Devices,
+        c: &mut Controls,
+        windows: &[(String, String)],
+    ) {
         let mouse = self.mouse;
         let id = if mouse {
             &mut devices.mouse
@@ -212,7 +218,15 @@ impl Panel {
             sticks(ui, c, self.layers.prefix);
             graphs(ui, c, axes);
         } else {
-            bindings(ui, c, &mut self.selected, self.layers.prefix, &held, axes);
+            bindings(
+                ui,
+                c,
+                &mut self.selected,
+                self.layers.prefix,
+                &held,
+                axes,
+                windows,
+            );
         }
         if let Err(err) = c.validate() {
             let danger = ui.theme().danger;
@@ -236,6 +250,8 @@ fn auto_selects_all_mice_one_gamepad_and_respects_pins() {
 fn output_label(value: &str) -> &str {
     match value {
         "Fine" => "精细模式",
+        "window-add" => "收藏窗口",
+        v if crate::windows::reference(v).is_some() => "唤起窗口",
         "MouseLeft" => "鼠标左键",
         "MouseRight" => "鼠标右键",
         _ => value,
@@ -249,6 +265,7 @@ fn bindings(
     prefix: Option<Button>,
     held: &[Button],
     axes: [f32; 4],
+    windows: &[(String, String)],
 ) {
     let mouse = selected.mouse();
     let buttons = if mouse { MOUSE } else { PAD };
@@ -395,6 +412,8 @@ fn bindings(
                 "MouseLeft" => "MouseLeft",
                 "MouseRight" => "MouseRight",
                 "Fine" => "Fine",
+                "window-add" => "window-add",
+                v if crate::windows::reference(v).is_some() => "window",
                 _ => "",
             };
             let mut kinds = vec![
@@ -402,6 +421,10 @@ fn bindings(
                 ("MouseLeft", "鼠标左键"),
                 ("MouseRight", "鼠标右键"),
             ];
+            kinds.push(("window-add", "收藏前台窗口"));
+            if !windows.is_empty() {
+                kinds.push(("window", "唤起窗口"));
+            }
             if !mouse {
                 kinds.push(("Fine", "精细模式"));
             }
@@ -411,10 +434,15 @@ fn bindings(
                 } else {
                     ty.into()
                 };
-                tap = ty.is_empty();
+                if ty == "window" {
+                    output = windows[0].0.clone();
+                }
+                tap = ty.is_empty() || crate::windows::action(&output);
                 changed = true;
             }
-            if ty.is_empty() {
+            if ty == "window" {
+                changed |= ui.combobox(&mut output, windows).w_fill().changed();
+            } else if ty.is_empty() {
                 changed |= ui
                     .text_input(&mut output)
                     .w_fill()
@@ -426,7 +454,7 @@ fn bindings(
             changed |= ui
                 .select(&mut tap, TRIGGERS)
                 .w(132)
-                .disabled(ty == "Fine")
+                .disabled(ty == "Fine" || crate::windows::action(&output))
                 .changed();
             if ui
                 .button("清除")

@@ -7,9 +7,11 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 // This API never accepts executable code, launch commands or file paths.
-// Window metadata stays inside the compositor.
+// Titles are returned only to the explicit window picker.
 const xml = `<node><interface name="io.tapfold.Windows">
   <method name="Ping"><arg type="s" direction="out"/></method>
+  <method name="Windows"><arg type="b" direction="in"/><arg type="s" direction="out"/></method>
+  <method name="Focus"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
   <method name="Request">
     <arg type="s" direction="in"/><arg type="s" direction="in"/>
     <arg type="s" direction="in"/><arg type="s" direction="in"/>
@@ -30,6 +32,7 @@ function activate(win) {
 export default class Tapfold extends Extension {
     enable() {
         this.pending = new Map();
+        this.session = GLib.uuid_string_random();
         this.bus = Gio.DBusExportedObject.wrapJSObject(xml, this);
         this.bus.export(Gio.DBus.session, '/io/tapfold/Windows');
     }
@@ -41,10 +44,43 @@ export default class Tapfold extends Extension {
     }
 
     Ping() {
-        return 'tapfold-2';
+        return 'tapfold-3';
+    }
+
+    _id(w) {
+        return this.session + ':' + w.get_stable_sequence();
+    }
+
+    Windows(focused) {
+        if (Main.sessionMode.isLocked || Main.sessionMode.isGreeter)
+            return 'locked';
+        const sys = Shell.AppSystem.get_default();
+        const tracker = Shell.WindowTracker.get_default();
+        const wins = focused ? [global.display.get_focus_window()] :
+            global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null);
+        const list = [];
+        for (const w of wins) {
+            if (!w || w.skip_taskbar || w.is_override_redirect())
+                continue;
+            const app = tracker.get_window_app(w);
+            const desktop = app?.get_id();
+            if (!desktop?.endsWith('.desktop') || !sys.lookup_app(desktop))
+                continue;
+            list.push({id: this._id(w), desktop,
+                title: focused ? '' : (w.get_title() ?? '').slice(0, 512)});
+        }
+        return JSON.stringify(list);
+    }
+
+    Focus(desktop, preferred) {
+        return this._request(desktop, '', '', 'focus', preferred);
     }
 
     Request(desktop, wmClass, title, mode) {
+        return this._request(desktop, wmClass, title, mode, '');
+    }
+
+    _request(desktop, wmClass, title, mode, preferred) {
         if (Main.sessionMode.isLocked || Main.sessionMode.isGreeter)
             return 'locked';
         const ids = [desktop, wmClass].map(normalize).filter(Boolean);
@@ -68,7 +104,8 @@ export default class Tapfold extends Extension {
                 continue;
             const names = [tracker.get_window_app(w)?.get_id(), w.get_gtk_application_id(),
                 w.get_wm_class(), w.get_wm_class_instance()];
-            if (!owned.has(w) && !names.some(n => ids.includes(normalize(n))))
+            if (!owned.has(w) && (preferred ? names[0] !== desktop :
+                !names.some(n => ids.includes(normalize(n)))))
                 continue;
             found = true;
             if (w.skip_taskbar || (title && !(w.get_title() ?? '').includes(title)))
@@ -101,6 +138,9 @@ export default class Tapfold extends Extension {
                 this.pending.delete(id);
         }
         const current = global.display.get_focus_window();
+        const exact = preferred && wins.find(w => this._id(w) === preferred);
+        if (exact)
+            return current === exact ? 'focused' : activate(exact);
         if (wins.includes(current)) {
             if (recent)
                 return 'focused';

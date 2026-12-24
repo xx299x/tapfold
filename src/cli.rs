@@ -11,6 +11,17 @@ use std::{env, fs, io::Read, path::Path};
 const HELP: &str = r#"Tapfold
   tapfold                              打开编辑器
   tapfold desktop status|install|apps  查看 GNOME 集成、安装或列出应用
+  tapfold window list                  当前可选窗口（含标题）
+  tapfold window favorites             收藏编号、名称、快捷键和本机关联状态
+  tapfold window prompt                弹出收藏前台窗口的确认框
+  tapfold window add ID [--separate]   收藏窗口，默认复用同应用条目
+  tapfold window link REF ID           为收藏关联本机窗口
+  tapfold window rename REF NAME       修改收藏名
+  tapfold window share REF on|off      是否随方案同步名称
+  tapfold window bind LAYER KEY REF [--replace]  绑定收藏，缺少键层时创建
+  tapfold window recall REF            唤起收藏
+  tapfold window remove REF [--detach] 删除收藏，已绑定时需确认解除
+  tapfold bind spc f1 window-add       将收藏入口设置为 Space + F1
   tapfold bind LAYER KEY --app ID      以 .desktop 文件名绑定应用
   tapfold status                       查看本机配置与同步状态
   tapfold actions                      列出按键和常用动作
@@ -67,7 +78,9 @@ pub fn run() -> Result<()> {
     match args.as_slice() {
         ["-h" | "--help" | "help"] => println!("{HELP}"),
         ["-V" | "--version"] => println!("tapfold {}", env!("CARGO_PKG_VERSION")),
-        ["run-local", trigger, key] => backend::run_local(trigger.parse()?, key.parse()?)?,
+        [op @ ("run-local" | "window-key"), trigger, key] => {
+            backend::run_local(trigger.parse()?, key.parse()?, *op == "window-key")?
+        }
         _ => println!(
             "{}",
             serde_json::to_string_pretty(&execute(&profile::root()?, &args)?)?
@@ -93,7 +106,9 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
                 if *op == "install" {
                     gnome::install()?;
                 }
-                return Ok(json!({"installed":gnome::installed(),"connected":gnome::connected()}));
+                return Ok(
+                    json!({"installed":gnome::installed(),"connected":gnome::connected(),"picker":gnome::supports_picker()}),
+                );
             }
             ["desktop", "action", name] => {
                 gnome::action(name)?;
@@ -118,6 +133,75 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
     };
     let mut result = json!({"saved":true});
     match args {
+        ["window-device", value] => {
+            ensure!(
+                s.profile
+                    .controls
+                    .bindings
+                    .iter()
+                    .any(|b| b.output == *value),
+                "窗口动作已改变"
+            );
+            crate::windows::execute(&s, value)?;
+            return Ok(json!({"ok":true}));
+        }
+        ["window", "prompt"] => {
+            crate::windows::prompt()?;
+            return Ok(json!({"ok":true}));
+        }
+        ["window", "list"] => return Ok(json!(crate::windows::windows(false)?)),
+        ["window", "favorites"] => {
+            return Ok(
+                json!({"collector":s.profile.shortcuts(crate::windows::ADD),"favorites":s.profile.windows.iter().map(|(id,n)|{
+                let action=format!("window:{id}");
+                json!({"id":id,"name":s.favorite_name(id),"linked":s.favorites.contains_key(id),"share_name":!n.is_empty(),"action":action,"keys":s.profile.shortcuts(&action)})
+            }).collect::<Vec<_>>() }),
+            );
+        }
+        ["window", "add", win] | ["window", "add", win, "--separate"] => {
+            let w = crate::windows::windows(false)?
+                .into_iter()
+                .find(|w| w.id == *win)
+                .context("窗口已关闭")?;
+            result["id"] = json!(s.collect(&w, args.len() == 4)?);
+        }
+        ["window", "link", id, win] => {
+            ensure!(s.profile.windows.contains_key(*id), "收藏不存在");
+            let w = crate::windows::windows(false)?
+                .into_iter()
+                .find(|w| w.id == *win)
+                .context("窗口已关闭")?;
+            let target = w.target();
+            let name = if s.favorites.contains_key(*id) {
+                s.favorite_name(id).to_owned()
+            } else {
+                crate::windows::default_name(&target)
+            };
+            s.favorites
+                .insert(id.to_string(), crate::windows::Favorite { target, name });
+        }
+        ["window", "rename", id, name] => {
+            let share = s.profile.windows.get(*id).is_some_and(|n| !n.is_empty());
+            s.rename_favorite(id, name, share)?;
+        }
+        ["window", "share", id, flag @ ("on" | "off")] => {
+            let name = s.favorite_name(id).to_owned();
+            s.rename_favorite(id, &name, *flag == "on")?;
+        }
+        ["window", "bind", t, k, id] | ["window", "bind", t, k, id, "--replace"] => {
+            s = crate::windows::plan(&s, t, k, &format!("window:{id}"), args.len() == 6)?;
+        }
+        ["window", "recall", id] => {
+            crate::windows::execute(&s, &format!("window:{id}"))?;
+            return Ok(json!({"ok":true}));
+        }
+        ["window", "remove", id] | ["window", "remove", id, "--detach"] => {
+            ensure!(
+                args.len() == 4 || s.profile.shortcuts(&format!("window:{id}")).is_empty(),
+                "收藏已绑定，请使用 --detach 确认解除关联"
+            );
+            s.delete_favorite(id)?;
+        }
         ["update", "status"] => {
             return Ok(json!({"current":crate::update::CURRENT,"auto":s.auto_update}));
         }
@@ -156,7 +240,7 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
         }
         ["status"] | ["sync", "status"] => {
             return Ok(
-                json!({"platform":profile::OS,"configured":prev.is_some(),"root":root,"layers":s.profile.count(),"local_commands":s.commands.values().filter(|c|matches!(c,crate::applications::Local::Script(_))).count(),"applications":s.commands.values().filter(|c|matches!(c,crate::applications::Local::App(_))).count(),"gist":s.gist,"matches_last_sync":s.synced.as_ref()==Some(&s.profile),"backup":s.backup.is_some()}),
+                json!({"platform":profile::OS,"configured":prev.is_some(),"root":root,"layers":s.profile.count(),"local_commands":s.commands.values().filter(|c|matches!(c,crate::applications::Local::Script(_))).count(),"applications":s.profile.windows.len(),"gist":s.gist,"matches_last_sync":s.synced.as_ref()==Some(&s.profile),"backup":s.backup.is_some()}),
             );
         }
         ["config", "get"] => return Ok(serde_json::to_value(&s.profile)?),
@@ -185,7 +269,7 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
             let p = &s.profile;
             let existing = p.find(&id);
             let parent = id.split_once('+').map(|pair| pair.0);
-            let missing = parent.filter(|&k| k != "super" && p.find(k).is_none());
+            let missing = parent.filter(|&k| !profile::modifier(k) && p.find(k).is_none());
             let conflict = p.combo_conflict(&id, None);
             return Ok(
                 json!({"trigger":id, "exists":existing.is_some(), "name":existing.map(|i| p.name(i)),
@@ -195,7 +279,7 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
         ["layer", "options"] => {
             let options = Config::example().kanata.keys.into_iter()
                 .filter(|k| profile::editable(k))
-                .chain(["spc", "caps", "alt", "super"].map(String::from))
+                .chain(["spc", "caps", "alt", "super","shift","ctrl"].map(String::from))
                 .map(|key| {
                     let modifiers = profile::combinations(&key).into_iter().map(|(_, name)| name).collect::<Vec<_>>();
                     json!({"trigger":key, "exists":s.profile.find(&key).is_some(), "modifiers":modifiers})
@@ -289,12 +373,12 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
                 false,
             )?;
             match reply {
-                Reply::Downloaded(id, p) if !apply => {
+                Reply::Downloaded(id, p, _) if !apply => {
                     return Ok(json!({"gist":id,"changed":s.profile!=p,"profile":p,"saved":false}));
                 }
-                Reply::Downloaded(id, p) => {
+                Reply::Downloaded(id, p, baseline) => {
                     s.gist = id;
-                    s.synced = Some(p.clone());
+                    s.synced = baseline.map(|p| *p);
                     s.replace(p, false);
                 }
                 Reply::Uploaded(id, p) => {

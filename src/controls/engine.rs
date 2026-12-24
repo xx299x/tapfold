@@ -34,10 +34,15 @@ pub(super) struct Engine {
     active: Vec<Active>,
     remainder: [f32; 4],
     queue: Vec<Event>,
+    windows: Vec<String>,
 }
 
 impl Engine {
     fn press(&mut self, b: &Binding, tap: bool) {
+        if crate::windows::action(&b.output) {
+            self.windows.push(b.output.clone());
+            return;
+        }
         let keys = shortcut(&b.output).expect("validated binding");
         for &k in &keys {
             if !self.active.iter().any(|a| a.keys.contains(&k)) {
@@ -258,6 +263,14 @@ impl Worker {
                     let now = Instant::now();
                     engine.motion((now - last).as_secs_f32());
                     last = now;
+                    for action in engine.windows.drain(..) {
+                        // Let the UI thread handle the confirmation without blocking input.
+                        let _ = std::process::Command::new(std::env::current_exe()?)
+                            .args(["window-device", &action])
+                            .env_remove("TAPFOLD_GIST_TOKEN")
+                            .spawn()
+                            .map(|mut child| thread::spawn(move || child.wait()));
+                    }
                     for e in engine.queue.drain(..) {
                         io.send(e)?;
                         emitted.record(e);
@@ -305,6 +318,21 @@ mod tests {
     use crate::controls::{Button::*, Key::Code};
     const CTRL: Key = Code(29, 17);
     const WIN: Key = Code(125, 91);
+    #[test]
+    fn window_action_fires_once_without_synthesizing_a_key() {
+        let mut e = Engine::default();
+        e.config.bindings.push(Binding {
+            button: A,
+            prefix: None,
+            output: crate::windows::ADD.into(),
+            tap: true,
+        });
+        e.button(A, true);
+        e.button(A, true);
+        e.button(A, false);
+        assert_eq!(e.windows, [crate::windows::ADD]);
+        assert!(e.queue.is_empty());
+    }
     fn starter() -> Engine {
         let mut e = Engine::default();
         e.config.starter();

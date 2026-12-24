@@ -4,6 +4,8 @@ mod editor;
 pub(crate) mod tray;
 #[path = "updates.rs"]
 mod updates;
+#[path = "window_panel.rs"]
+mod window_panel;
 use crate::{
     backend::{self, Engine},
     cloud::{self, Job, Reply},
@@ -20,7 +22,7 @@ use std::{
 };
 
 const SYSTEM: &str = if cfg!(windows) { "Windows" } else { "Linux" };
-const TABS: &[(usize, &str)] = &[(0, "键盘"), (3, "鼠标"), (4, "手柄")];
+const TABS: &[(usize, &str)] = &[(0, "键盘"), (3, "鼠标"), (4, "手柄"), (5, "窗口管理")];
 
 #[derive(Default)]
 struct SyncPanel {
@@ -29,7 +31,7 @@ struct SyncPanel {
     token: String,
     remember: bool,
     task: Option<JoinHandle<Result<(Reply, bool)>>>,
-    pending: Option<(String, Profile)>,
+    pending: Option<(String, Profile, Option<Box<Profile>>)>,
 }
 
 pub struct Studio {
@@ -45,6 +47,7 @@ pub struct Studio {
     preset: usize,
     page: usize,
     edit: editor::Editor,
+    windows: window_panel::Panel,
     capture: Option<crate::capture::Capture>,
     layer: usize,
     selected: usize,
@@ -103,6 +106,7 @@ impl Studio {
             preset: 0,
             page: 0,
             edit: Default::default(),
+            windows: Default::default(),
             capture: None,
             layer: 0,
             selected,
@@ -132,7 +136,7 @@ impl Studio {
         !login || self.onboarding.is_some() || self.failed
     }
     fn refresh_external(&mut self) {
-        if self.capture.is_some() || self.sync.task.is_some() {
+        if self.capture.is_some() || self.windows.editing() || self.sync.task.is_some() {
             return;
         }
         #[cfg(target_os = "linux")]
@@ -169,6 +173,7 @@ impl Studio {
     fn dirty(&self) -> bool {
         self.draft.auto_update != self.saved.auto_update
             || self.draft.auto_enable != self.saved.auto_enable
+            || self.draft.favorites != self.saved.favorites
             || self.draft.commands != self.saved.commands
             || self.draft.profile != self.saved.profile
             || self.draft.device != self.saved.device
@@ -342,8 +347,8 @@ impl Studio {
                                 }
                                 self.report(result, "已同步到 GitHub，其他电脑可用同一账号下载");
                             }
-                            Reply::Downloaded(id, p) => {
-                                self.sync.pending = Some((id, p));
+                            Reply::Downloaded(id, p, source) => {
+                                self.sync.pending = Some((id, p, source));
                                 self.notice("已下载，请核对后再替换本地方案");
                             }
                             Reply::Forgotten => self.notice("已清除本机保存的令牌"),
@@ -358,6 +363,7 @@ impl Studio {
     }
 
     fn header(&mut self, ui: &mut Ui<'_>) {
+        let narrow = ui.window_size().0 < 990.;
         let t = ui.theme();
         ui.row().w_fill().items_center().gap(12).children(|ui| {
             ui.image(crate::desktop::icon(false)).size(32, 32);
@@ -370,7 +376,13 @@ impl Studio {
             let before = self.page;
             ui.row().pl(18).gap(6).items_center().children(|ui| {
                 for &(id, name) in TABS {
-                    let button = ui.button(name).w(78);
+                    let button = ui.button(name).w(if id == 5 {
+                        92
+                    } else if narrow {
+                        52
+                    } else {
+                        72
+                    });
                     if (if self.page == id {
                         button.primary()
                     } else {
@@ -396,7 +408,8 @@ impl Studio {
                 (2, IconName::Cloud, "同步"),
                 (1, IconName::Settings, "设置"),
             ] {
-                let button = ui.button(name).icon(icon);
+                let button = ui.button(name);
+                let button = if narrow { button } else { button.icon(icon) };
                 if (if self.page == id {
                     button.primary()
                 } else {
@@ -591,6 +604,7 @@ impl Studio {
                     )
                     .w_fill();
                 });
+                ui.text("按住 Space 再按 F1，确认收藏前台窗口。可当场录入快捷键，也可稍后在「窗口管理」设置。").w_fill();
                 ui.text("所有设置默认保存在本机。云同步可在完成引导后自行开启。")
                     .muted();
             }
@@ -698,15 +712,8 @@ impl Studio {
 
     #[cfg(target_os = "linux")]
     fn desktop_warning(&mut self, ui: &mut Ui<'_>) {
-        use crate::applications::{Local, gnome};
-        if self.page != 0
-            || self.onboarding.is_some()
-            || !self
-                .draft
-                .commands
-                .values()
-                .any(|c| matches!(c, Local::App(_)))
-        {
+        use crate::applications::gnome;
+        if self.page != 0 || self.onboarding.is_some() || self.draft.profile.windows.is_empty() {
             return;
         }
         let (connected, installed) = *self
@@ -722,7 +729,7 @@ impl Studio {
                 "请先安装 GNOME 窗口组件。未连接时只尝试切换现有的 X11 窗口。"
             };
             ui.text(message).text_sm().muted().w_fill();
-            if ui.button("窗口管理").small().outline().clicked() {
+            if ui.button("组件设置").small().outline().clicked() {
                 self.page = 1;
                 self.gnome_status = None;
             }
@@ -811,20 +818,16 @@ impl Studio {
                 if ui.button("刷新状态").ghost().clicked() {
                     self.gnome_status = None;
                 }
-                if !available
-                    && ui
-                        .button(if installed {
-                            "重新启用"
-                        } else {
-                            "安装并启用"
-                        })
-                        .outline()
-                        .clicked()
+                if ui
+                    .button(if installed {
+                        "更新组件"
+                    } else {
+                        "安装并启用"
+                    })
+                    .outline()
+                    .clicked()
                 {
-                    self.report(
-                        gnome::install(),
-                        "已安装本机组件。首次安装请注销并重新登录 GNOME。",
-                    );
+                    self.report(gnome::install(), "已安装本机组件。请注销并重新登录 GNOME。");
                     self.gnome_status = None;
                 }
             });
@@ -865,13 +868,13 @@ impl Studio {
         ui.request_repaint();
     }
 
-    fn replace(&mut self, p: Profile, from: Option<String>) -> Result<()> {
+    fn replace(&mut self, p: Profile, from: Option<(String, Option<Box<Profile>>)>) -> Result<()> {
         ensure!(!self.dirty(), "请先保存或撤销本地修改");
         let restore = from.is_none();
         let mut next = self.saved.clone();
-        if let Some(id) = from {
-            next.gist = id.clone();
-            next.synced = Some(p.clone());
+        if let Some((id, baseline)) = from {
+            next.gist = id;
+            next.synced = baseline.map(|p| *p);
         }
         next.replace(p, restore);
         backend::check(&self.root, &next)?;
@@ -940,7 +943,7 @@ impl Studio {
             cloud::filename()
         ))
         .w_fill();
-        ui.text("设备选择、启动设置和令牌保留在本机。应用和命令仅同步键位，换机后需要重新指定。持有链接的人可读取非公开 Gist。").muted().w_fill();
+        ui.text("设备选择、启动设置和令牌保留在本机。收藏名称需单独开启同步，换机后请关联本机窗口。命令正文不上传。持有链接的人可读取非公开 Gist。").muted().w_fill();
         ui.row().w_fill().items_center().gap(10).children(|ui| {
             if let Some(p) = &self.saved.backup
                 && ui
@@ -953,7 +956,7 @@ impl Studio {
                 self.report(result, "已恢复备份，键盘已暂停");
             }
         });
-        if let Some((id, p)) = self.sync.pending.clone() {
+        if let Some((id, p, source)) = self.sync.pending.clone() {
             ui.card().w_fill().gap(10).children(|ui| {
                 ui.heading(format_args!(
                     "云端方案   ·   {} ms   ·   空格层 {} 项   ·   Caps 层 {} 项",
@@ -961,6 +964,15 @@ impl Studio {
                     p.space.len(),
                     p.caps.len()
                 ));
+                ui.text(format!(
+                    "{} 个窗口收藏，{} 个需要关联本机应用",
+                    p.windows.len(),
+                    p.windows
+                        .keys()
+                        .filter(|id| !self.saved.favorites.contains_key(*id))
+                        .count()
+                ))
+                .muted();
                 let old = &self.saved.profile;
                 for layer in 0..p.count() {
                     let prior = old.find(p.trigger(layer));
@@ -1033,7 +1045,7 @@ impl Studio {
                         .disabled(blocked)
                         .clicked()
                     {
-                        let result = self.replace(p, Some(id));
+                        let result = self.replace(p, Some((id, source)));
                         self.report(result, "云端方案已保存，检查键位和鼠标和手柄后可重新启用");
                     }
                     if ui.button("取消").ghost().clicked() {
@@ -1048,6 +1060,7 @@ impl Studio {
 
 impl App for Studio {
     fn update(&mut self, app: &mut cpui::AppControl<'_>) {
+        self.poll_dialog(app);
         if !app.is_window_visible(cpui::Window::MAIN) || app.is_window_minimized(cpui::Window::MAIN)
         {
             self.cancel_capture();
@@ -1066,7 +1079,11 @@ impl App for Studio {
         }
         self.update_tray(app);
     }
-    fn close_requested(&mut self, _: cpui::Window) -> bool {
+    fn close_requested(&mut self, window: cpui::Window) -> bool {
+        if window == window_panel::popup() {
+            self.dismiss_dialog();
+            return true;
+        }
         self.cancel_capture();
         if self.updates.installing() {
             return false;
@@ -1092,6 +1109,10 @@ impl App for Studio {
         true
     }
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if ui.window() == window_panel::popup() {
+            self.window_dialog(ui);
+            return;
+        }
         if self.updates.installing() {
             ui.column()
                 .fill()
@@ -1170,16 +1191,19 @@ impl App for Studio {
                                         if self.page == 0 {
                                             self.editor(ui);
                                         } else {
+                                            let choices = self.draft.choices();
                                             self.panel[self.page - 3].show(
                                                 ui,
                                                 &mut self.draft.peripherals,
                                                 &mut self.draft.profile.controls,
+                                                &choices,
                                             );
                                         }
                                     });
                             });
                         });
                     }
+                    5 => self.window_manager(ui),
                     1 => self.settings(ui),
                     _ => self.cloud_panel(ui),
                 }
@@ -1202,7 +1226,7 @@ mod tests {
             motion: 0.,
             ..crate::desktop::light()
         });
-        for i in 0..20 {
+        for i in 0..24 {
             if i >= 9 {
                 studio.page = 0;
                 studio.layer = 3;
@@ -1260,6 +1284,15 @@ mod tests {
             if i == 18 || i == 19 {
                 target = Offscreen::new(840., 640., 1.)?;
                 studio.page = i - 15;
+            }
+            if i >= 20 {
+                target = if i == 21 {
+                    Offscreen::new(840., 640., 1.)?
+                } else {
+                    Offscreen::new(1180., 760., 1.)?
+                };
+                studio.page = 5;
+                studio.sample_windows(i)?;
             }
             if i == 3 {
                 studio.save()?;
@@ -1337,7 +1370,10 @@ mod tests {
         studio.save()?;
         let old = studio.saved.profile.clone();
         let new = Profile::preset(false);
-        studio.replace(new.clone(), Some("deadbeef".into()))?;
+        studio.replace(
+            new.clone(),
+            Some(("deadbeef".into(), Some(Box::new(new.clone())))),
+        )?;
         let mut studio = Studio::load(dir.path().into())?;
         assert_eq!(studio.saved.device, "local-device");
         assert_eq!(studio.saved.profile, new);

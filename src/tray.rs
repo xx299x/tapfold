@@ -116,7 +116,7 @@ impl Status {
     }
 }
 
-fn show(app: &mut AppControl<'_>, token: Option<&str>) {
+pub(super) fn show(app: &mut AppControl<'_>, token: Option<&str>) {
     if app.windows().contains(&Window::MAIN) {
         app.show_window(Window::MAIN);
         app.focus_window_with_token(Window::MAIN, token);
@@ -229,8 +229,19 @@ impl Studio {
                 }
             }
         }
-        if let Some(instance) = &self.system.instance {
-            for activation in instance.activations() {
+        let requests = self
+            .system
+            .instance
+            .iter()
+            .flat_map(|instance| instance.activations())
+            .collect::<Vec<_>>();
+        for activation in requests {
+            if let [op, id] = activation.args()
+                && op == "collect"
+                && let Some(id) = id.to_str()
+            {
+                self.prompt_window(app, id, activation.activation_token());
+            } else {
                 show(app, activation.activation_token());
             }
         }

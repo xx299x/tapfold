@@ -79,6 +79,23 @@ pub struct Binding {
     pub tap: bool,
 }
 
+impl Binding {
+    pub fn description(&self) -> String {
+        let prefix = self
+            .prefix
+            .map(|b| format!("{} + ", b.name()))
+            .unwrap_or_default();
+        format!(
+            "{} {prefix}{}",
+            if self.button.mouse() {
+                "鼠标"
+            } else {
+                "手柄"
+            },
+            self.button.name()
+        )
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
     Off,
@@ -217,6 +234,10 @@ impl Controls {
             );
             ensure!(pairs.insert((b.prefix, b.button)), "同一按键组合重复绑定");
             ensure!(!b.tap || b.output != "Fine", "精细模式需要按住");
+            if crate::windows::action(&b.output) {
+                ensure!(b.tap, "窗口动作需要点按");
+                continue;
+            }
             let _ = shortcut(&b.output)?;
             if !b.tap && b.output != "Fine" {
                 ensure!(

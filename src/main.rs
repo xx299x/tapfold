@@ -5,6 +5,7 @@ mod sidebar;
 mod startup;
 mod studio;
 mod update;
+mod windows;
 
 mod backend;
 mod cloud;

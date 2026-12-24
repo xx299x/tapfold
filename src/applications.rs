@@ -15,6 +15,8 @@ pub struct Target {
     pub title: String,
     pub mode: Mode,
     pub command: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub window: String,
 }
 #[derive(Default, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -37,6 +39,28 @@ impl Local {
                     !t.class.trim().is_empty() || !t.desktop.is_empty(),
                     "请选应用或填写窗口类名"
                 );
+                ensure!(
+                    t.window.is_empty()
+                        || (!t.desktop.is_empty()
+                            && t.mode == Mode::Focus
+                            && t.command.is_empty()
+                            && t.class.is_empty()
+                            && t.title.is_empty()
+                            && t.window.len() <= 128
+                            && t.window
+                                .bytes()
+                                .all(|c| c.is_ascii_hexdigit() || matches!(c, b'-' | b':'))),
+                    "窗口标识无效"
+                );
+                #[cfg(windows)]
+                ensure!(
+                    t.desktop.is_empty()
+                        || (std::path::Path::new(&t.desktop).is_absolute()
+                            && t.desktop.to_ascii_lowercase().ends_with(".exe")
+                            && !t.desktop.contains('\0')),
+                    "无效的程序路径"
+                );
+                #[cfg(target_os = "linux")]
                 ensure!(
                     t.desktop.is_empty()
                         || (t.desktop.ends_with(".desktop")
@@ -61,6 +85,8 @@ impl Local {
         Ok(())
     }
 }
+#[cfg(target_os = "linux")]
+mod icons;
 #[cfg(target_os = "linux")]
 mod x11;
 #[cfg(target_os = "linux")]
@@ -89,7 +115,16 @@ pub mod gnome {
         Ok(result)
     }
     pub fn connected() -> bool {
-        call("Ping", ()).is_ok_and(|s| s == "tapfold-2")
+        call("Ping", ()).is_ok_and(|s| matches!(s.as_str(), "tapfold-2" | "tapfold-3"))
+    }
+    pub fn windows(focused: bool) -> Result<Vec<crate::windows::Window>> {
+        let answer = call("Windows", (focused,))
+            .context("请安装或更新 GNOME 窗口组件，注销并重新登录后刷新")?;
+        ensure!(answer != "locked", "桌面已锁定");
+        Ok(serde_json::from_str(&answer)?)
+    }
+    pub fn supports_picker() -> bool {
+        call("Ping", ()).is_ok_and(|s| s == "tapfold-3")
     }
     pub fn action(name: &str) -> Result<()> {
         let result = call("Action", (name,)).context("Tapfold GNOME 组件尚未连接")?;
@@ -113,6 +148,12 @@ pub mod gnome {
     }
 
     pub fn request(t: &Target) -> Result<Decision> {
+        if !t.window.is_empty() {
+            return decision(
+                &call("Focus", (&t.desktop, &t.window))
+                    .context("窗口组件未连接或版本过旧，已阻止新建窗口")?,
+            );
+        }
         let mode = match t.mode {
             Mode::Focus => "focus",
             Mode::Toggle => "toggle",
@@ -221,6 +262,89 @@ pub mod gnome {
         let mut gio = Command::new("/usr/bin/gio");
         gio.arg("launch").arg(path);
         crate::launch::start(gio, id)
+    }
+    fn app_for_class(class: &str) -> Option<String> {
+        static CLASSES: std::sync::OnceLock<BTreeMap<String, String>> = std::sync::OnceLock::new();
+        let classes = CLASSES.get_or_init(|| {
+            let mut lookup = BTreeMap::new();
+            for root in roots() {
+                for f in fs::read_dir(root).into_iter().flatten().flatten() {
+                    let id = f.file_name().to_string_lossy().to_string();
+                    if let Some(stem) = id.strip_suffix(".desktop") {
+                        lookup.entry(stem.to_lowercase()).or_insert(id.clone());
+                        if let Ok(text) = fs::read_to_string(f.path())
+                            && let Some(key) =
+                                text.lines().find_map(|l| l.strip_prefix("StartupWMClass="))
+                        {
+                            lookup.entry(key.trim().to_lowercase()).or_insert(id);
+                        }
+                    }
+                }
+            }
+            lookup
+        });
+        classes.get(&class.to_lowercase()).cloned()
+    }
+    pub fn display_name(id: &str) -> Option<String> {
+        if id.is_empty() || id.contains(['/', '\\']) {
+            return None;
+        }
+        roots().into_iter().find_map(|dir| app_name(&dir.join(id)))
+    }
+    pub fn icon(id: &str) -> Option<cpui::Bitmap> {
+        let resolved;
+        let id = if let Some(class) = id.strip_prefix("class:") {
+            resolved = app_for_class(class)?;
+            &resolved
+        } else {
+            id
+        };
+        if id.is_empty() || id.contains(['/', '\\']) {
+            return None;
+        }
+        let paths = roots();
+        let text = paths
+            .iter()
+            .find_map(|dir| fs::read_to_string(dir.join(id)).ok())?;
+        let name = text.lines().find_map(|s| s.strip_prefix("Icon="))?.trim();
+        let load = super::icons::load;
+        if Path::new(name).is_absolute() {
+            return load(Path::new(name));
+        }
+        if name.contains('/') {
+            return None;
+        }
+        let stem = name
+            .trim_end_matches(".png")
+            .trim_end_matches(".svg")
+            .trim_end_matches(".xpm");
+        let file = format!("{stem}.png");
+        for root in paths {
+            let root = root.parent()?;
+            for size in [48, 64, 32, 128, 256, 96, 24, 512] {
+                for theme in ["hicolor", "Yaru", "Adwaita"] {
+                    if let Some(icon) =
+                        load(&root.join(format!("icons/{theme}/{size}x{size}/apps/{file}")))
+                    {
+                        return Some(icon);
+                    }
+                }
+            }
+            for theme in ["hicolor", "Yaru", "Adwaita"] {
+                if let Some(icon) =
+                    load(&root.join(format!("icons/{theme}/scalable/apps/{stem}.svg")))
+                {
+                    return Some(icon);
+                }
+            }
+            if let Some(icon) = load(&root.join("pixmaps").join(format!("{stem}.xpm"))) {
+                return Some(icon);
+            }
+            if let Some(icon) = load(&root.join("pixmaps").join(&file)) {
+                return Some(icon);
+            }
+        }
+        None
     }
     fn app_name(path: &Path) -> Option<String> {
         let text = fs::read_to_string(path).ok()?;

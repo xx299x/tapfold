@@ -26,8 +26,8 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: Tapfold
-Depends: libc6 (>= $libc), libgcc-s1, libdbus-1-3, libxkbcommon0, libwayland-client0 | libx11-6, acl, pkexec
-Recommends: gnome-keyring, fonts-noto-cjk, libglib2.0-bin, gjs
+Depends: libc6 (>= $libc), libgcc-s1, libdbus-1-3, libgdk-pixbuf-2.0-0, libxkbcommon0, libwayland-client0 | libx11-6, acl, pkexec
+Recommends: librsvg2-common, gnome-keyring, fonts-noto-cjk, libglib2.0-bin, gjs
 Description: Tapfold keyboard layers for Linux
  Native keyboard mapping editor with bundled Kanata and optional Gist sync.
 META

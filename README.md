@@ -42,9 +42,24 @@ Linux 启用时自动查找当前座席的实体键盘，排除虚拟输入和�
 
 ![为反引号和数字键绑定本机脚本](docs/command.png)
 
+## 窗口管理
+
+1. Windows 可直接使用普通桌面程序。GNOME 用户请先在「设置 → GNOME 窗口管理」安装或更新 Tapfold 组件，注销并重新登录后，在窗口管理页刷新。旧组件需更新到第 3 版才能选择窗口。
+2. 新方案默认用 **Space + F1** 打开收藏确认框。升级保留原键位，在「窗口管理 → 设置快捷键」自行选择入口。也可以直接「添加窗口」，按应用或标题搜索。
+3. 确认收藏前，可点「点击录入快捷键」，按住 Space 再按 1，全部松开。也可以用 Ctrl + Shift + P 或手动选层。确认时才创建缺少的键层，已有动作须勾选替换。只收藏也可以，稍后点收藏旁的「设置快捷键」。
+4. 按 **Space + 1** 唤起所选窗口。原窗口已关闭时优先切回该应用的其他窗口，找不到运行窗口时再尝试启动。不同文档可分别收藏。跨会话保留应用关联，不保证恢复原文档。受系统保护的窗口和缺少独立启动入口的程序可能不可用。
+
+![窗口收藏与快捷键](docs/favorites.png)
+
+「键盘」里对应键层的键帽会显示本机应用图标，悬停查看完整名称。缺少图标时显示收藏名。在键盘、鼠标和手柄映射里都可选择收藏。管理时可单独解除键位，删除收藏需要同时解除关联。修改进入草稿时，请点击顶部的保存按钮。
+
+![键层上的应用图标](docs/window-keys.png)
+
+命令行使用 `tapfold window list` 查看可选窗口（含当前标题），用 `tapfold window add ID` 收藏并取得收藏编号 REF。用 `tapfold window favorites` 列出收藏和绑定，再用 `tapfold window bind spc 1 REF` 设置键位，`tapfold window recall REF` 唤起。按键有冲突时需显式加 `--replace`。使用 `tapfold mouse bind base Side window:REF tap` 可绑定鼠标侧键。示例中的 ID 和 REF 需换成实际编号。窗口操作需要桌面会话。
+
 ### 应用切换与 GNOME
 
-Linux 在键帽下方选择「应用」，搜索本机已安装的应用。可选择「再按最小化」「轮换窗口」或「仅切换」。如果有多个相似窗口，可在「匹配设置」填写窗口类名或标题片段。自定义启动命令仅在需要启动时使用，留空时按桌面应用 ID 启动。应用和脚本均只在本机保存，云端仅记录位置。
+选中键帽，在下方动作类型里选择「窗口管理」。一个搜索框列出收藏和运行中的窗口，Linux 还可直接搜索已安装的应用，Windows 可点「选程序」选择本机 EXE。Linux 的「高级设置」可选择「再按最小化」「轮换窗口」或「仅切换」。如果有多个相似窗口，可在「高级设置」填写窗口类名或标题片段。自定义启动命令仅在需要启动时使用，留空时按桌面应用 ID 启动。应用的启动信息和脚本只在本机保存。
 
 在支持独立用户服务的 Linux 桌面上，Tapfold 通过 systemd 用户会话启动应用和本机脚本。新启动的程序有独立的进程组，关闭 Tapfold 或暂停键盘不影响它们。未提供相应 systemd 功能时使用独立会话启动，系统监视器的分组取决于桌面环境。脚本异步启动，建议在脚本内自行记录运行结果。
 
@@ -69,7 +84,7 @@ tapfold bind spc 1 --app org.gnome.Calculator.desktop
 
 ## 命令行与智能体
 
-运行 `tapfold --help` 查看用法。数据命令返回 JSON，失败时向标准错误写入 JSON 并返回非零退出码。在 Linux 上无需图形会话。先用 `layer list` 检查现有键层，`actions` 列出键名与常用动作。每次修改都会校验方案，并检查其他进程是否已更新文件。
+运行 `tapfold --help` 查看用法。数据命令返回 JSON，失败时向标准错误写入 JSON 并返回非零退出码。Linux 上编辑配置无需图形会话。先用 `layer list` 检查现有键层，`actions` 列出键名与常用动作。每次修改都会校验方案，并检查其他进程是否已更新文件。
 
 ```sh
 tapfold status
@@ -196,7 +211,8 @@ tapfold pad tuning precision 20
 
 - 在第一台电脑填入具有 Gists 读写权限的 GitHub 访问令牌，点击「上传本机方案」。自动查找现有 Tapfold Gist，找不到时才新建。
 - 其他电脑使用同一 GitHub 账号的令牌，点击「下载并预览」。核对差异后确认替换，程序会暂停映射并保留一份本机备份。若已有多份配置，在「高级设置」指定要共用的 Gist ID。
-- Linux 更新 `tapfold-linux.json`，Windows 更新 `tapfold-windows.json`，两份文件共用一个 Gist。新系统首次使用时先在该系统上传一次。只同步键层、键位、长按时间、鼠标和手柄映射、摇杆参数及版本和平台标识。设备、授权、令牌、启动选项、本机命令和备份留在本机。
+- Linux 更新 `tapfold-linux.json`，Windows 更新 `tapfold-windows.json`，两份文件共用一个 Gist。同步内容包括键层、键位、收藏编号、长按时间、鼠标和手柄映射、摇杆参数及版本和平台标识。设备、授权、令牌、启动选项、本机命令和备份留在本机。
+- 默认不上传收藏名称。勾选「随方案同步收藏名称」后再上传，另一系统下载时可导入该收藏。到「窗口管理 → 关联」选本机应用。窗口标题、窗口标识、启动路径和图标不进入 Gist。
 - 上传前会读取远端并检查上次同步内容。如果另一台电脑已经修改，请先下载核对。同步没有自动合并功能，请避免两台设备同时上传。
 
 ![云同步](docs/sync.png)
@@ -209,13 +225,14 @@ tapfold pad tuning precision 20
 
 ## 构建
 
-安装稳定版 Rust。Ubuntu 构建需要 `build-essential pkg-config libdbus-1-dev`，设备授权需要 `acl pkexec`。Windows 使用 MSVC 工具链。
+安装稳定版 Rust。Ubuntu 构建需要 `build-essential pkg-config libdbus-1-dev libgdk-pixbuf-2.0-dev`，设备授权需要 `acl pkexec`。Windows 使用 MSVC 工具链。
 
 ```sh
 cargo run --release --locked
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+node --test tests/windows.mjs
 ```
 
 Linux 运行 [packaging/linux-deb.sh](packaging/linux-deb.sh) 构建 DEB，最低 glibc 版本取决于构建环境及内置 Kanata。Windows 完成 Release 构建后用 Inno Setup 6 编译 [packaging/windows.iss](packaging/windows.iss)。[GitHub Actions 工作流](.github/workflows/package.yml) 在主分支、拉取请求和手动运行时检查敏感信息、格式、Kanata 摘要、Clippy、测试及两端安装结果。普通构建只有读取权限。

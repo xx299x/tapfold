@@ -50,8 +50,26 @@ pub static COMBOS: std::sync::LazyLock<Vec<(String, String)>> = std::sync::LazyL
             }
         }
     }
+    // Keep the original numeric layer IDs stable for running engines.
+    for (id, title) in [
+        ("ctrl", "Ctrl"),
+        ("shift", "Shift"),
+        ("ctrl+shift", "Ctrl + Shift"),
+        ("ctrl+alt", "Ctrl + Alt"),
+        ("alt+shift", "Alt + Shift"),
+        ("super+ctrl", "Super + Ctrl"),
+        ("super+alt", "Super + Alt"),
+    ] {
+        entries.push((id.into(), title.into()));
+    }
     entries
 });
+pub fn modifier(key: &str) -> bool {
+    MODIFIERS.iter().any(|(m, _, _)| *m == key)
+}
+pub fn global(trigger: &str) -> bool {
+    trigger.split('+').all(modifier)
+}
 
 pub fn combo_title(k: &str) -> Option<&'static str> {
     COMBOS.iter().find(|(s, _)| s == k).map(|s| s.1.as_str())
@@ -91,7 +109,7 @@ impl Profile {
     pub fn combinations(&self) -> impl Iterator<Item = &'static (String, String)> + '_ {
         COMBOS.iter().filter(|(key, _)| {
             key.split_once('+')
-                .is_none_or(|(base, _)| base == "super" || self.find(base).is_some())
+                .is_none_or(|(base, _)| modifier(base) || self.find(base).is_some())
         })
     }
     pub fn combo_conflict(
@@ -127,7 +145,7 @@ impl Profile {
         let trigger = self.trigger(i);
         match (trigger, key) {
             ("caps" | "caps+shift", "spc") | ("spc" | "spc+shift", "caps") => self.find("caps+spc"),
-            _ if trigger.contains('+') || matches!(trigger, "base" | "super" | "alt") => None,
+            _ if trigger.contains('+') || trigger == "base" || modifier(trigger) => None,
             _ => {
                 let (modifier, _, _) = MODIFIERS.iter().find(|(_, _, keys)| keys.contains(&key))?;
                 // Preserve explicit right modifier bindings such as Space + right Ctrl.
@@ -151,6 +169,7 @@ pub const DELAYS: [(u16, &str); 4] = [
 // Only these tokens can enter a generated Kanata file, including after a cloud download.
 pub const ACTIONS: &[(&str, &str)] = &[
     ("", "跟随原键"),
+    ("window-add", "收藏前台窗口"),
     ("C-ins", "复制 Ins"),
     ("paste-ins", "粘贴 Ins"),
     ("rctl", "右 Ctrl"),
@@ -250,6 +269,8 @@ pub struct Layer {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub windows: BTreeMap<String, String>,
     #[serde(default)]
     pub base: Bindings,
     #[serde(default)]
@@ -268,6 +289,7 @@ pub struct Profile {
 impl Profile {
     pub fn preset(full: bool) -> Self {
         let mut p = Self {
+            windows: Default::default(),
             version: 1,
             base: Default::default(),
             layers: vec![],
@@ -278,6 +300,7 @@ impl Profile {
             space: BTreeMap::new(),
             caps: BTreeMap::new(),
         };
+        p.set(0, "f1", crate::windows::ADD);
         for (key, act) in [("s", "left"), ("d", "down"), ("e", "up"), ("f", "rght")] {
             p.set(0, key, act);
         }
@@ -402,7 +425,7 @@ impl Profile {
             "请选择可用的长按键"
         );
         if let Some((parent, _)) = trigger.split_once('+')
-            && parent != "super"
+            && !modifier(parent)
         {
             ensure!(
                 self.find(parent).is_some_and(|i| Some(i) != current),
@@ -452,6 +475,7 @@ impl Profile {
     }
     pub fn validate(&self) -> Result<()> {
         self.controls.validate()?;
+        self.check_windows()?;
         ensure!(
             self.caps_ms.is_none_or(|ms| (80..=1000).contains(&ms)),
             "Caps 长按时间无效"
@@ -541,7 +565,7 @@ pub fn output(action: &str) -> Result<String> {
             format!("(multi {})", words.join(" "))
         });
     }
-    if action == "local" {
+    if action == "local" || crate::windows::action(action) {
         return Ok("_".into());
     }
     ensure!(ACTIONS.iter().any(|(v, _)| *v == action), "不支持此动作");
@@ -593,6 +617,8 @@ pub fn label(action: &str) -> &str {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct State {
     #[serde(default)]
+    pub favorites: BTreeMap<String, crate::windows::Favorite>,
+    #[serde(default)]
     pub commands: BTreeMap<String, Local>,
     #[serde(default)]
     pub backup_commands: BTreeMap<String, Local>,
@@ -612,6 +638,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            favorites: Default::default(),
             profile: Profile::preset(true),
             commands: Default::default(),
             backup_commands: Default::default(),
@@ -633,14 +660,6 @@ pub fn root() -> Result<PathBuf> {
 }
 
 impl State {
-    #[cfg(target_os = "linux")]
-    pub fn bind_app(&mut self, i: usize, key: &str, app: crate::applications::Target) {
-        self.commands.insert(
-            format!("{}:{key}", self.profile.trigger(i)),
-            Local::App(app),
-        );
-        self.profile.set(i, key, "local");
-    }
     pub fn bind(&mut self, i: usize, key: &str, action: &str, command: Option<&str>) {
         let slot = format!("{}:{key}", self.profile.trigger(i));
         if let Some(cmd) = command {
@@ -700,7 +719,24 @@ impl State {
             })
         });
     }
-    pub fn replace(&mut self, p: Profile, restore: bool) {
+    pub fn replace(&mut self, mut p: Profile, restore: bool) {
+        // An older Gist only marked app actions as "local". Keep an existing
+        // target at the same slot instead of turning it into an empty script.
+        if !restore && p.windows.is_empty() {
+            for i in 0..p.count() {
+                if let Some(old) = self.profile.find(p.trigger(i)) {
+                    for (key, action) in self.profile.map(old) {
+                        if p.get(i, key) == "local"
+                            && let Some(id) = crate::windows::reference(action)
+                        {
+                            p.windows
+                                .insert(id.to_owned(), self.profile.windows[id].clone());
+                            p.set(i, key, action);
+                        }
+                    }
+                }
+            }
+        }
         if self.profile != p || restore {
             self.backup = Some(std::mem::replace(&mut self.profile, p));
             let old = self.commands.clone();
@@ -713,6 +749,10 @@ impl State {
     }
     pub fn validate(&self) -> Result<()> {
         self.profile.validate()?;
+        for (id, f) in &self.favorites {
+            ensure!(crate::windows::valid_id(id), "收藏编号无效");
+            Local::App(f.target.clone()).validate()?;
+        }
         for (slot, cmd) in &self.commands {
             cmd.validate().with_context(|| format!("本机动作 {slot}"))?;
             let (prefix, key) = slot.split_once(':').context("命令键位格式不正确")?;
@@ -737,6 +777,20 @@ impl State {
         let mut state: Self = serde_json::from_slice(&fs::read(path)?)?;
         if state.device.is_empty() {
             state.device = "auto".into();
+        }
+        state.migrate_apps()?;
+        if state
+            .backup_commands
+            .values()
+            .any(|v| matches!(v, Local::App(_)))
+            && let Some(mut p) = state.backup.take()
+        {
+            std::mem::swap(&mut state.profile, &mut p);
+            std::mem::swap(&mut state.commands, &mut state.backup_commands);
+            state.migrate_apps()?;
+            std::mem::swap(&mut state.profile, &mut p);
+            std::mem::swap(&mut state.commands, &mut state.backup_commands);
+            state.backup = Some(p);
         }
         state.validate()?;
         Ok(Some(state))

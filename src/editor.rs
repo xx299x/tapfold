@@ -2,9 +2,7 @@ use super::Studio;
 use crate::applications::Local;
 use crate::{
     desktop::{board, key_name},
-    profile::{
-        ACTIONS, BASE, MODIFIERS, bindable, combinations, combo_title, editable, held_key, label,
-    },
+    profile::{ACTIONS, BASE, MODIFIERS, bindable, combinations, combo_title, editable, held_key},
 };
 use cpui::{IconName, Ui};
 
@@ -14,6 +12,7 @@ pub(super) struct Editor {
     pub(super) combinations: bool,
     search: String,
     details: bool,
+    custom: Option<crate::applications::Target>,
     form: Option<LayerForm>,
     capture_issue: Option<(String, Option<usize>)>,
     #[cfg(target_os = "linux")]
@@ -113,6 +112,24 @@ fn script_command(path: &std::path::Path) -> anyhow::Result<String> {
 
 impl Studio {
     pub(super) fn script_dialog(&mut self, ui: &mut Ui<'_>) {
+        #[cfg(windows)]
+        if let Some(result) = ui.file_dialog_outcome("program") {
+            if let Some((trigger, key)) = self.edit.picking.take()
+                && let cpui::FileDialogOutcome::Chosen([path]) = result
+                && let Some(i) = self.draft.profile.find(&trigger)
+            {
+                let target = crate::applications::Target {
+                    desktop: path.display().to_string(),
+                    mode: crate::applications::Mode::Focus,
+                    ..Default::default()
+                };
+                let result = Local::App(target.clone())
+                    .validate()
+                    .map(|()| self.draft.bind_app(i, &key, target));
+                self.report(result, "已选择程序，保存后生效");
+            }
+            return;
+        }
         let Some(result) = ui.file_dialog_outcome("script") else {
             return;
         };
@@ -180,7 +197,7 @@ impl Studio {
         }
         let parent = id.split_once('+').map(|(k, _)| k.to_string());
         if let Some(k) = &parent
-            && k != "super"
+            && !crate::profile::modifier(k)
             && p.find(k).is_none_or(|i| Some(i) == form.editing)
         {
             self.edit.capture_issue = Some((
@@ -755,17 +772,20 @@ impl Studio {
         }
         let p = &self.draft.profile;
         let trigger = p.trigger(self.layer);
-        #[cfg(target_os = "linux")]
-        if !self.draft.commands.is_empty() {
-            self.edit
-                .apps
-                .get_or_insert_with(crate::applications::gnome::apps);
-        }
         if !self.edit.search.trim().is_empty() {
             self.results(ui);
             return;
         }
-        board(ui, &self.layout.kanata, &mut self.selected, |key| {
+        let icons = p
+            .map(self.layer)
+            .iter()
+            .filter_map(|(key, action)| {
+                let id = crate::windows::reference(action)?;
+                let app = &self.draft.favorites.get(id)?.target;
+                Some((key.as_str(), self.windows.image(&app.icon_key())?.clone()))
+            })
+            .collect();
+        board(ui, &self.layout.kanata, &mut self.selected, &icons, |key| {
             if held_key(trigger, key) {
                 return Some("按住");
             }
@@ -776,23 +796,7 @@ impl Studio {
             if !action.is_empty() {
                 return Some(if action == "local" {
                     match self.draft.commands.get(&format!("{trigger}:{key}")) {
-                        Some(Local::App(app)) => {
-                            #[cfg(target_os = "linux")]
-                            if !app.desktop.is_empty()
-                                && let Some((_, name)) = self
-                                    .edit
-                                    .apps
-                                    .as_ref()
-                                    .and_then(|v| v.iter().find(|(id, _)| id == &app.desktop))
-                            {
-                                return Some(name.as_str());
-                            }
-                            if app.class.is_empty() {
-                                "应用"
-                            } else {
-                                &app.class
-                            }
-                        }
+                        Some(Local::App(app)) => crate::windows::label(app),
                         Some(Local::Script(cmd)) => {
                             match cmd.strip_prefix("/usr/bin/tapfold desktop action ") {
                                 Some("left") => "左移",
@@ -813,7 +817,7 @@ impl Studio {
                 } else {
                     action
                         .strip_prefix("shortcut:")
-                        .unwrap_or_else(|| label(action))
+                        .unwrap_or_else(|| self.draft.action_name(action))
                 });
             }
             if self.layer == BASE && p.find(key).is_some() {
@@ -835,29 +839,12 @@ impl Studio {
                 if action.is_empty() {
                     continue;
                 }
-                let mut detail = action
+                let detail = action
                     .strip_prefix("shortcut:")
-                    .unwrap_or_else(|| label(action));
-                let mut extra = "";
-                if let Some(Local::App(app)) = self.draft.commands.get(&format!("{trigger}:{key}"))
-                {
-                    extra = &app.desktop;
-                    detail = if app.class.is_empty() {
-                        extra
-                    } else {
-                        &app.class
-                    };
-                    #[cfg(target_os = "linux")]
-                    if !extra.is_empty()
-                        && let Some((_, name)) = self
-                            .edit
-                            .apps
-                            .as_ref()
-                            .and_then(|v| v.iter().find(|(id, _)| id == extra))
-                    {
-                        detail = name;
-                    }
-                }
+                    .unwrap_or_else(|| self.draft.action_name(action));
+                let extra = crate::windows::reference(action)
+                    .and_then(|id| self.draft.favorites.get(id))
+                    .map_or("", |f| &f.target.desktop);
                 let combo = if i == BASE {
                     key_name(key)
                 } else {
@@ -899,8 +886,156 @@ impl Studio {
             ui.request_repaint();
         }
     }
+    fn window_target(&mut self, ui: &mut Ui<'_>, i: usize, key: &str, action: &str) {
+        use crate::windows::{self, ADD};
+        if let Some(id) = windows::reference(action)
+            && let Some(f) = self.draft.favorites.get(id)
+            && let Some(icon) = self.windows.image(&f.target.icon_key())
+        {
+            ui.image(icon).size(27, 27);
+        }
+        let mut choices = vec![
+            (String::new(), "搜索应用、收藏或窗口标题".to_string()),
+            (ADD.into(), "收藏前台窗口".into()),
+        ];
+        choices.extend(
+            self.draft
+                .choices()
+                .into_iter()
+                .map(|(action, name)| (action, format!("收藏  ·  {name}"))),
+        );
+        choices.extend(self.windows.running_choices());
+        #[cfg(target_os = "linux")]
+        {
+            let apps = self
+                .edit
+                .apps
+                .get_or_insert_with(crate::applications::gnome::apps);
+            choices.extend(
+                apps.iter()
+                    .filter(|(id, _)| !id.is_empty())
+                    .map(|(id, name)| (format!("desktop:{id}"), format!("已安装  ·  {name}"))),
+            );
+            choices.push(("custom".into(), "自定义窗口匹配".into()));
+        }
+        let mut value = if self.edit.custom.is_some() {
+            "custom".to_string()
+        } else if windows::action(action) {
+            action.to_owned()
+        } else {
+            String::new()
+        };
+        if ui.combobox(&mut value, &choices).w_fill().changed() && !value.is_empty() {
+            self.edit.details = false;
+            self.edit.custom = None;
+            if windows::action(&value) {
+                self.draft.bind(i, key, &value, None);
+            } else if let Some(id) = value.strip_prefix("running:") {
+                let result = self.windows.choose(&mut self.draft, i, key, id);
+                if let Err(e) = result {
+                    self.report(Err(e), "");
+                }
+            } else if let Some(id) = value.strip_prefix("desktop:") {
+                self.draft.bind_app(
+                    i,
+                    key,
+                    crate::applications::Target {
+                        desktop: id.into(),
+                        mode: crate::applications::Mode::Focus,
+                        ..Default::default()
+                    },
+                );
+            } else if value == "custom" {
+                self.edit.details = true;
+                self.edit.custom = Some(Default::default());
+            }
+        }
+        if ui.button("刷新").small().ghost().clicked() {
+            self.windows.refresh();
+            #[cfg(target_os = "linux")]
+            {
+                self.edit.apps = None;
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if windows::reference(action).is_some()
+            && ui
+                .button(if self.edit.details {
+                    "收起"
+                } else {
+                    "高级设置"
+                })
+                .outline()
+                .clicked()
+        {
+            self.edit.details = !self.edit.details;
+        }
+        #[cfg(windows)]
+        if ui.button("选程序").outline().clicked() {
+            self.edit.picking = Some((self.draft.profile.trigger(i).into(), key.to_owned()));
+            ui.show_file_dialog("program", cpui::FileDialog::open_file());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn window_details(&mut self, ui: &mut Ui<'_>, i: usize, key: &str) {
+        use crate::applications::Mode;
+        let old = crate::windows::reference(self.draft.profile.get(i, key))
+            .and_then(|id| self.draft.favorites.get(id));
+        let Some(mut app) = self
+            .edit
+            .custom
+            .clone()
+            .or_else(|| old.map(|f| f.target.clone()))
+        else {
+            ui.text("请在窗口管理页关联本机应用。").muted();
+            return;
+        };
+        ui.row().w_fill().gap(8).items_center().children(|ui| {
+            ui.select(
+                &mut app.mode,
+                &[
+                    (Mode::Toggle, "再按最小化"),
+                    (Mode::Cycle, "轮换窗口"),
+                    (Mode::Focus, "仅切换"),
+                ],
+            )
+            .w(130);
+            ui.text_input(&mut app.class)
+                .w_fill()
+                .placeholder("窗口类名");
+            ui.text_input(&mut app.title)
+                .w_fill()
+                .placeholder("标题包含（可选）");
+        });
+        ui.text_input(&mut app.command)
+            .w_fill()
+            .placeholder("自定义启动命令（可选，仅本机）");
+        if self.edit.custom.is_some() {
+            if ui
+                .button("使用此匹配")
+                .outline()
+                .disabled(Local::App(app.clone()).validate().is_err())
+                .clicked()
+            {
+                self.draft.bind_app(i, key, app);
+                self.edit.custom = None;
+            } else {
+                self.edit.custom = Some(app);
+            }
+            return;
+        }
+        ui.text("修改会改用应用匹配，影响引用同一收藏的所有按键。")
+            .muted()
+            .text_sm();
+        if old.is_some_and(|f| app != f.target) {
+            app.window.clear();
+            self.draft.edit_app(i, key, app);
+        }
+    }
     fn inspector(&mut self, ui: &mut Ui<'_>) {
-        let key = &self.layout.kanata.keys[self.selected];
+        let selected = self.layout.kanata.keys[self.selected].clone();
+        let key = &selected;
         let i = self.layer;
         let p = &self.draft.profile;
         let trigger = p.trigger(i).to_owned();
@@ -976,19 +1111,20 @@ impl Studio {
                 }
                 ui.heading(&title);
                 ui.spacer();
-                if !self.edit.mode.is_some_and(|(l,k,_)|l==i && k==self.selected){self.edit.details=false;}
+                if !self.edit.mode.is_some_and(|(l,k,_)|l==i && k==self.selected){self.edit.details=false;self.edit.custom=None;}
                 let mut mode = match self.edit.mode {
                     Some((l, k, m)) if l == i && k == self.selected => m,
-                    #[cfg(target_os="linux")] _ if matches!(self.draft.commands.get(&slot),Some(Local::App(_)))=>3,
+                    _ if crate::windows::action(&action)=>3,
                     _ if action == "local" => 2,
                     _ if action.starts_with("shortcut:") => 1,
                     _ => 0,
                 };
                 ui.select(
                     &mut mode,
-                    &[(0, "常用动作"), (1, "快捷键"), (2, "本机命令"),#[cfg(target_os="linux")] (3,"应用")],
+                    &[(0, "常用动作"), (1, "快捷键"), (2, "本机命令"),(3,"窗口管理")],
                 )
                 .w(122);
+                if mode!=3 { self.edit.custom=None; self.edit.details=false; }
                 self.edit.mode = Some((i, self.selected, mode));
                 if ui
                     .button("清除")
@@ -1026,23 +1162,9 @@ impl Studio {
                         }
                         hint = "用 + 连接按键，如 Ctrl+Shift+P 或 Ctrl+Win。松开时自动释放。";
                     }
-                    #[cfg(target_os="linux")]
                     3=>{
-                        use crate::applications::{gnome,Mode};
-                        let mut app=match self.draft.commands.get(&slot){
-                            Some(Local::App(t))=>t.clone(),_=>Default::default()
-                        };
-                        let options=self.edit.apps.get_or_insert_with(gnome::apps);
-                        let old=app.clone();
-                        if ui.combobox(&mut app.desktop,options).w_fill().changed() {
-                            self.edit.details=app.desktop.is_empty();
-                            app.class.clear();app.title.clear();app.command.clear();
-                        }
-                        ui.select(&mut app.mode,&[(Mode::Toggle,"再按最小化"),(Mode::Cycle,"轮换窗口"),(Mode::Focus,"仅切换")]).w(130);
-                        if ui.button(if self.edit.details {"收起"} else {"匹配设置"}).ghost().clicked(){self.edit.details = !self.edit.details;}
-                        if old!=app {self.draft.bind_app(i,key,app);}
-                        hint="已打开时切换窗口，未打开时启动应用。可在「设置」查看窗口管理状态。";
-                        ui.spacer();
+                        self.window_target(ui,i,key,&action);
+                        hint="直接选择应用或窗口，保存后按键唤起。收藏前台窗口会打开确认框。";
                     }
                     _ => {
                         let mut cmd = match self.draft.commands.get(&slot){Some(Local::Script(cmd))=>cmd.clone(), _=>String::new()};
@@ -1074,14 +1196,7 @@ impl Studio {
             }
             #[cfg(target_os="linux")]
             if self.edit.mode==Some((i,self.selected,3)) && !blocked && self.edit.details {
-                let mut app=match self.draft.commands.get(&slot){Some(Local::App(t))=>t.clone(),_=>Default::default()};
-                let old=app.clone();
-                ui.row().w_fill().gap(8).items_center().children(|ui|{
-                    ui.text_input(&mut app.class).w(166).placeholder("窗口类名");
-                    ui.text_input(&mut app.title).w(145).placeholder("标题包含（可选）");
-                    ui.text_input(&mut app.command).w_fill().placeholder("自定义启动命令（可选）");
-                });
-                if old!=app{self.draft.bind_app(i,key,app);}
+                self.window_details(ui,i,key);
             }
             ui.text(hint).text_sm().muted().w_fill();
         });
@@ -1143,7 +1258,7 @@ mod tests {
         }
         assert!(p.find("spc+alt").is_some());
         assert!(p.find("menu+ctrl").is_some());
-        assert_eq!(groups(&p).len(), 7);
+        assert_eq!(groups(&p).len(), 9);
         let shared = p.find("caps+spc").unwrap();
         for i in [0, 1] {
             assert!(variants(&p, i).iter().any(|(v, _)| *v == shared));

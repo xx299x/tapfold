@@ -119,7 +119,14 @@ pub(crate) fn key_name(key: &str) -> String {
     .into()
 }
 
-fn keycap(ui: &mut Ui<'_>, key: &str, label: Option<&str>, width: f32, selected: bool) -> bool {
+fn keycap(
+    ui: &mut Ui<'_>,
+    key: &str,
+    label: Option<&str>,
+    icon: Option<&cpui::Bitmap>,
+    width: f32,
+    selected: bool,
+) -> bool {
     let ui_height = ui.window_size().1;
     let narrow = crate::sidebar::pane_width(ui) < 760.;
     let t = ui.theme();
@@ -158,8 +165,12 @@ fn keycap(ui: &mut Ui<'_>, key: &str, label: Option<&str>, width: f32, selected:
                 .font_semibold()
                 .text_color(if selected { fg } else { t.foreground })
                 .truncate();
-            if let Some(label) = label {
+            if let Some(icon) = icon {
+                let size = if ui_height < 710. { 18 } else { 24 };
+                ui.image(icon).size(size, size);
+            } else if let Some(label) = label {
                 let short = match label {
+                    "收藏前台窗口" => "收藏",
                     "Visual Studio Code" => "VS Code",
                     "Double Commander" => "Double Cmd",
                     "Microsoft Edge" => "Edge",
@@ -183,6 +194,7 @@ pub(crate) fn board<'a>(
     ui: &mut Ui<'_>,
     kb: &crate::config::Keyboard,
     selected: &mut usize,
+    icons: &std::collections::HashMap<&str, cpui::Bitmap>,
     label_for: impl Fn(&str) -> Option<&'a str>,
 ) {
     let t = ui.theme();
@@ -203,7 +215,14 @@ pub(crate) fn board<'a>(
                         let id = start + index;
                         let label = label_for(key);
                         let width = (unit * weight(key) - 5.).max(1.);
-                        if keycap(ui, key, label, width, *selected == id) {
+                        if keycap(
+                            ui,
+                            key,
+                            label,
+                            icons.get(key.as_str()),
+                            width,
+                            *selected == id,
+                        ) {
                             *selected = id;
                             ui.request_repaint();
                         }
