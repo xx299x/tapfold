@@ -7,6 +7,8 @@ use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
+#[cfg(windows)]
+use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const BIN: &[u8] = include_bytes!("../vendor/kanata/linux-x86_64/kanata");
@@ -439,7 +441,7 @@ pub fn run_target(cmd: &crate::applications::Local) -> Result<()> {
     {
         use std::os::windows::process::CommandExt;
         shell
-            .creation_flags(0x08000000)
+            .creation_flags(CREATE_NO_WINDOW)
             .args(["/D", "/S", "/C"])
             .raw_arg(format!("\"{cmd}\""));
     }
@@ -481,8 +483,9 @@ fn spawn(root: &Path, cfg: &str, check: bool) -> Result<Child> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // The TTY hook requires a real console for CONIN$.
-        cmd.creation_flags(if check { 0x08000000 } else { 0x00000010 });
+        // Kanata is a console executable. Give it a noninteractive console
+        // without opening a Windows Terminal tab for the lifetime of the hook.
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let result = cmd.spawn();
     #[cfg(target_os = "linux")]
@@ -539,7 +542,7 @@ fn other_running() -> bool {
         use std::os::windows::process::CommandExt;
         Command::new("tasklist.exe")
             .args(["/FI", "IMAGENAME eq kanata.exe", "/NH"])
-            .creation_flags(0x08000000)
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .is_ok_and(|o| {
                 String::from_utf8_lossy(&o.stdout)
@@ -608,6 +611,47 @@ mod tests {
         config::Config,
         profile::{ACTIONS, editable},
     };
+    // Run alone on a Windows CI worker. Attaching to the backend console
+    // changes the test process's console association.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "starts the real keyboard backend on an isolated Windows runner"]
+    fn windows_background_keyboard_has_no_visible_console() -> Result<()> {
+        use windows_sys::Win32::{
+            Foundation::ERROR_INVALID_HANDLE,
+            System::Console::{AttachConsole, FreeConsole, GetConsoleWindow},
+            UI::WindowsAndMessaging::IsWindowVisible,
+        };
+        let dir = tempfile::tempdir()?;
+        let mut engine = Engine {
+            child: spawn(dir.path(), "(defsrc f24)\n(deflayer base f24)\n", false)?,
+            started: Instant::now(),
+        };
+        // Wait past Kanata's two-second startup delay and hook registration.
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(engine.poll(dir.path())?);
+        // SAFETY: this test is the only test in this process. Inspect only
+        // the console attached to our own live child, without changing its UI.
+        unsafe {
+            FreeConsole();
+            if AttachConsole(engine.child.id()) != 0 {
+                let hwnd = GetConsoleWindow();
+                let visible = !hwnd.is_null() && IsWindowVisible(hwnd) != 0;
+                FreeConsole();
+                assert!(!visible, "Kanata opened a visible console");
+            } else {
+                // A process without a console has no console window either.
+                let err = std::io::Error::last_os_error();
+                ensure!(
+                    err.raw_os_error() == Some(ERROR_INVALID_HANDLE as i32),
+                    "{err}"
+                );
+            }
+        }
+        assert!(engine.poll(dir.path())?);
+        Ok(())
+    }
+
     #[test]
     fn bundled_kanata_accepts_every_key_and_action() -> Result<()> {
         let dir = tempfile::tempdir()?;

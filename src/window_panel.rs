@@ -353,8 +353,12 @@ impl Studio {
                 if f.source.is_some() || existing.is_some_and(|x| !x.target.window.is_empty()) {
                     ui.checkbox(&mut f.exact, "优先唤起这个窗口，关闭后切换到同一应用");
                 }
-                ui.checkbox(&mut f.share, "随方案同步收藏名称")
-                    .tooltip("启动路径、窗口标识和标题留在本机");
+                ui.checkbox(&mut f.share, "上传配置时包含这个收藏的名称")
+                    .tooltip("换电脑后，请在「窗口管理」中关联本机应用");
+                ui.text("在「账号同步」中手动上传到 GitHub Gist。窗口标题和程序路径不会上传。")
+                    .text_sm()
+                    .muted()
+                    .w_fill();
                 ui.separator();
             }
             ui.row().w_fill().gap(10).items_center().children(|ui| {
@@ -833,6 +837,32 @@ mod tests {
         assert!(!serde_json::to_string(&two.profile)?.contains("Browser"));
         let dir = tempfile::tempdir()?;
         crate::backend::check(dir.path(), &two)?;
+        Ok(())
+    }
+
+    #[test]
+    fn sharing_a_name_does_not_change_shortcuts_or_expose_the_window() -> Result<()> {
+        let state = State::default();
+        let mut f = Form::open(&state, Some(window(1)), None);
+        f.name = "Reading".into();
+        f.shortcut = Some(("spc".into(), "1".into()));
+        let local = f.apply(&state)?;
+        let id = local.existing(&window(1)).unwrap();
+        assert_eq!(local.profile.windows[&id], "");
+        assert_eq!(local.profile.get(0, "1"), format!("window:{id}"));
+        let mut edit = Form::open(&local, None, Some(id.clone()));
+        assert!(!edit.share);
+        edit.share = true;
+        let shared = edit.apply(&local)?;
+        let mut expected = local.profile.clone();
+        expected.windows.insert(id.clone(), "Reading".into());
+        assert_eq!(shared.profile, expected);
+        let payload = serde_json::to_string(&shared.profile)?;
+        for private in ["Browser", "Unsaved private", "abcd:1"] {
+            assert!(!payload.contains(private));
+        }
+        edit.share = false;
+        assert!(edit.apply(&shared)? == local);
         Ok(())
     }
 

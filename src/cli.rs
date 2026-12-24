@@ -17,7 +17,7 @@ const HELP: &str = r#"Tapfold
   tapfold window add ID [--separate]   收藏窗口，默认复用同应用条目
   tapfold window link REF ID           为收藏关联本机窗口
   tapfold window rename REF NAME       修改收藏名
-  tapfold window share REF on|off      是否随方案同步名称
+  tapfold window share REF on|off      上传配置时是否包含收藏名称
   tapfold window bind LAYER KEY REF [--replace]  绑定收藏，缺少键层时创建
   tapfold window recall REF            唤起收藏
   tapfold window remove REF [--detach] 删除收藏，已绑定时需确认解除
