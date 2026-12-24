@@ -32,6 +32,9 @@ pub(super) struct Panel {
     icons: HashMap<String, Option<cpui::Bitmap>>,
 }
 impl Panel {
+    pub fn recording(&self) -> bool {
+        self.form.as_ref().is_some_and(|f| f.record.is_some())
+    }
     pub fn editing(&self) -> bool {
         self.form.is_some()
     }

@@ -12,8 +12,70 @@ x11rb::atom_manager! {
         _NET_CLIENT_LIST_STACKING,
         _NET_ACTIVE_WINDOW,
         _NET_WM_NAME,
+        _NET_WM_STATE,
+        _NET_WM_STATE_FULLSCREEN,
         _GTK_APPLICATION_ID,
         WM_CHANGE_STATE,
+    }
+}
+
+pub(super) struct Fullscreen {
+    conn: x11rb::rust_connection::RustConnection,
+    root: u32,
+    atoms: Atoms,
+}
+
+impl Fullscreen {
+    pub(super) fn connect() -> Result<Self> {
+        let (conn, screen) = x11rb::connect(None)?;
+        let root = conn.setup().roots[screen].root;
+        let atoms = Atoms::new(&conn)?.reply()?;
+        Ok(Self { conn, root, atoms })
+    }
+    pub(super) fn names(&self) -> Result<Vec<String>> {
+        let a = &self.atoms;
+        let active = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                a._NET_ACTIVE_WINDOW,
+                AtomEnum::WINDOW,
+                0,
+                1,
+            )?
+            .reply()?;
+        let Some(win) = active
+            .value32()
+            .and_then(|mut v| v.next())
+            .filter(|w| *w != 0)
+        else {
+            return Ok(vec![]);
+        };
+        let state = self
+            .conn
+            .get_property(false, win, a._NET_WM_STATE, AtomEnum::ATOM, 0, 128)?
+            .reply()?;
+        if !state
+            .value32()
+            .is_some_and(|mut v| v.any(|id| id == a._NET_WM_STATE_FULLSCREEN))
+        {
+            return Ok(vec![]);
+        }
+        let mut names = Vec::new();
+        for atom in [AtomEnum::WM_CLASS.into(), a._GTK_APPLICATION_ID] {
+            let data = self
+                .conn
+                .get_property(false, win, atom, AtomEnum::ANY, 0, 256)?
+                .reply()?;
+            names.extend(
+                data.value
+                    .split(|b| *b == 0)
+                    .filter_map(|n| std::str::from_utf8(n).ok())
+                    .map(str::to_owned),
+            );
+        }
+        Ok(names)
     }
 }
 

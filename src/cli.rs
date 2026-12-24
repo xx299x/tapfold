@@ -49,6 +49,9 @@ const HELP: &str = r#"Tapfold
   tapfold pad tuning [KEY VALUE]       查询或修改摇杆参数
   tapfold pad starter                  空白手柄载入常用方案
   tapfold devices                      列出识别到的键盘、鼠标和手柄
+  tapfold game status|on|off          查看或设置全屏游戏自动暂停
+  tapfold game add|remove NAME        添加或移除游戏程序名或窗口类名
+  tapfold game devices keyboard mouse pad  设置暂停的设备，可选一项或多项
   tapfold startup status|on|off        查看或设置登录自启
   tapfold startup auto [keyboard mouse pad]  启动时启用列出的设备，省略全部关闭
   tapfold update status                查看本机版本与自动更新设置，不联网
@@ -107,7 +110,7 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
                     gnome::install()?;
                 }
                 return Ok(
-                    json!({"installed":gnome::installed(),"connected":gnome::connected(),"picker":gnome::supports_picker()}),
+                    json!({"installed":gnome::installed(),"connected":gnome::connected(),"picker":gnome::supports_picker(),"fullscreen":gnome::supports_fullscreen()}),
                 );
             }
             ["desktop", "action", name] => {
@@ -218,6 +221,40 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
             return Ok(
                 json!({"keyboard":keyboards,"mouse":crate::controls::list(true),"pad":crate::controls::list(false)}),
             );
+        }
+        ["game", "status"] => {
+            let [keyboard, mouse, pad] = s.fullscreen.devices;
+            return Ok(
+                json!({"enabled":s.fullscreen.enabled,"keyboard":keyboard,"mouse":mouse,"pad":pad,"games":s.fullscreen.games}),
+            );
+        }
+        ["game", rest @ ..] => {
+            ensure!(prev.is_some(), "请先完成首次设置");
+            match rest {
+                [flag @ ("on" | "off")] => s.fullscreen.enabled = *flag == "on",
+                ["add", name] => s.fullscreen.add(name)?,
+                ["remove", name] => {
+                    let i = s
+                        .fullscreen
+                        .games
+                        .iter()
+                        .position(|g| g.eq_ignore_ascii_case(name.trim()))
+                        .context("该游戏不在列表中")?;
+                    s.fullscreen.games.remove(i);
+                }
+                ["devices", devices @ ..] => {
+                    ensure!(
+                        !devices.is_empty()
+                            && devices
+                                .iter()
+                                .all(|d| matches!(*d, "keyboard" | "mouse" | "pad")),
+                        "请指定 keyboard、mouse 或 pad"
+                    );
+                    s.fullscreen.devices =
+                        ["keyboard", "mouse", "pad"].map(|d| devices.contains(&d));
+                }
+                _ => bail!("请使用 game status|on|off|add|remove|devices"),
+            }
         }
         ["startup", op @ ("status" | "on" | "off")] => {
             if *op != "status" {

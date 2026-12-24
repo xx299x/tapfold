@@ -74,3 +74,17 @@ test('no target, lock, uncertain states and launch races', () => {
     for (let i=0; i<15; i++) assert.equal(bridge.Focus(desktop,'abc:2'), 'pending');
     assert.equal(bridge.Request(desktop,'','','focus'), 'pending');
 });
+
+test('game checks only use foreground fullscreen identifiers and respect lock', () => {
+    const {state, bridge, desktop} = fixture();
+    state.active = state.windows[0];
+    state.active.get_title = () => { throw Error('must not read title'); };
+    state.active.is_fullscreen = () => false;
+    assert.equal(bridge.Fullscreen(), '[]');
+    state.active.is_fullscreen = () => true;
+    assert.deepEqual(JSON.parse(bridge.Fullscreen()), ['notes', '', '', desktop]);
+    state.active.minimized = true;
+    assert.equal(bridge.Fullscreen(), '[]');
+    state.isLocked = true;
+    assert.equal(bridge.Fullscreen(), 'locked');
+});

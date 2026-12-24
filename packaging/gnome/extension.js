@@ -10,6 +10,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 // Titles are returned only to the explicit window picker.
 const xml = `<node><interface name="io.tapfold.Windows">
   <method name="Ping"><arg type="s" direction="out"/></method>
+  <method name="Fullscreen"><arg type="s" direction="out"/></method>
   <method name="Windows"><arg type="b" direction="in"/><arg type="s" direction="out"/></method>
   <method name="Focus"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
   <method name="Request">
@@ -44,7 +45,20 @@ export default class Tapfold extends Extension {
     }
 
     Ping() {
-        return 'tapfold-3';
+        return 'tapfold-4';
+    }
+
+    Fullscreen() {
+        if (Main.sessionMode.isLocked || Main.sessionMode.isGreeter)
+            return 'locked';
+        const w = global.display.get_focus_window();
+        if (Main.overview?.visible || !w || w.minimized || w.is_override_redirect() ||
+            !(w.is_fullscreen?.() ?? w.fullscreen))
+            return '[]';
+        const app = Shell.WindowTracker.get_default().get_window_app(w);
+        // No window titles, command lines or application paths.
+        return JSON.stringify([w.get_wm_class() ?? '', w.get_wm_class_instance() ?? '',
+            w.get_gtk_application_id() ?? '', app?.get_id() ?? '']);
     }
 
     _id(w) {

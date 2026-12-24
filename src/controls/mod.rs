@@ -320,10 +320,11 @@ fn shortcut(text: &str) -> Result<Vec<Key>> {
         let key = match token {
             "SPACE" => Code(57, 32),
             "TAB" => Code(15, 9),
-            "ENTER" => Code(28, 13),
+            "ENTER" | "RETURN" => Code(28, 13),
             "ESC" => Code(1, 27),
             "BACKSPACE" => Code(14, 8),
-            "DELETE" => Code(111, 46),
+            "INSERT" | "INS" => Code(110, 45),
+            "DELETE" | "DEL" => Code(111, 46),
             "HOME" => Code(102, 36),
             "END" => Code(107, 35),
             "PAGEUP" => Code(104, 33),
@@ -358,7 +359,7 @@ fn shortcut(text: &str) -> Result<Vec<Key>> {
                 ensure!((1..=12).contains(&n), "功能键支持 F1 到 F12");
                 Code(if n <= 10 { 58 + n } else { 76 + n }, 111 + n)
             }
-            _ => bail!("无法识别快捷键，请使用 Ctrl+Win 或 Ctrl+Shift+A 等格式"),
+            _ => bail!("请按键录入，或填写 Enter、Home、Ctrl+Shift+A 等键名"),
         };
         main = Some(key);
     }

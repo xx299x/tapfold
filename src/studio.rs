@@ -49,10 +49,14 @@ pub struct Studio {
     edit: editor::Editor,
     windows: window_panel::Panel,
     capture: Option<crate::capture::Capture>,
+    output_panel: Option<usize>,
     layer: usize,
     selected: usize,
     #[cfg(target_os = "linux")]
     devices: Vec<(String, String)>,
+    game: crate::fullscreen::Pause,
+    game_name: String,
+    selected_game: String,
     engine: Option<Engine>,
     ready: bool,
     #[cfg(target_os = "linux")]
@@ -108,10 +112,14 @@ impl Studio {
             edit: Default::default(),
             windows: Default::default(),
             capture: None,
+            output_panel: None,
             layer: 0,
             selected,
             #[cfg(target_os = "linux")]
             devices,
+            game: Default::default(),
+            game_name: String::new(),
+            selected_game: String::new(),
             engine: None,
             ready: false,
             #[cfg(target_os = "linux")]
@@ -158,6 +166,7 @@ impl Studio {
             || self.saved.commands != next.commands
             || self.onboarding.is_some();
         if changed {
+            self.game = Default::default();
             self.engine.take();
             self.stop_services(6);
             self.layer = 0;
@@ -171,7 +180,8 @@ impl Studio {
         self.draft = next;
     }
     fn dirty(&self) -> bool {
-        self.draft.auto_update != self.saved.auto_update
+        self.draft.fullscreen != self.saved.fullscreen
+            || self.draft.auto_update != self.saved.auto_update
             || self.draft.auto_enable != self.saved.auto_enable
             || self.draft.favorites != self.saved.favorites
             || self.draft.commands != self.saved.commands
@@ -256,6 +266,7 @@ impl Studio {
             .disabled(self.dirty())
             .clicked()
         {
+            self.game.manual(1);
             let result = self.start();
             self.report(
                 result,
@@ -460,7 +471,9 @@ impl Studio {
             if idx == 0 {
                 self.search_bindings(ui);
             }
-            ui.text(if !running {
+            ui.text(if self.game.held & bit != 0 {
+                "全屏游戏中 · 已暂停"
+            } else if !running {
                 "未启用"
             } else if idx == 0 && !self.ready {
                 "正在启动"
@@ -485,7 +498,7 @@ impl Studio {
                 .disabled(self.dirty())
                 .clicked()
             {
-                self.resume(bit);
+                self.manual_resume(bit);
             }
         });
     }
@@ -736,6 +749,67 @@ impl Studio {
         });
     }
 
+    fn game_settings(&mut self, ui: &mut Ui<'_>) {
+        #[cfg(windows)]
+        if let Some(cpui::FileDialogOutcome::Chosen([path])) = ui.file_dialog_outcome("game")
+            && let Some(name) = path.file_name().and_then(|s| s.to_str())
+        {
+            self.game_name = name.into();
+        }
+        let mut add = false;
+        let settings = &mut self.draft.fullscreen;
+        ui.card().w_fill().gap(12).p(18).children(|ui| {
+            ui.row().w_fill().items_center().gap(12).children(|ui| {
+                ui.heading("全屏游戏");
+                if self.game.held != 0 {ui.badge("已自动暂停");}
+                ui.spacer();
+                ui.switch(&mut settings.enabled,"自动暂停映射");
+            });
+            ui.text("仅在列表中的游戏全屏且位于前台时暂停。切出游戏或退出全屏后，只恢复之前运行的映射。")
+                .text_sm().muted().w_fill();
+            if !settings.enabled {return;}
+            ui.row().w_fill().gap(18).items_center().children(|ui| {
+                ui.text("暂停设备");
+                ui.spacer();
+                for (value, label) in settings.devices.iter_mut().zip(["键盘","鼠标","手柄"]) {
+                    ui.checkbox(value,label);
+                }
+            });
+            if !settings.devices.contains(&true) {
+                let danger = ui.theme().danger; ui.text("请至少选择一种设备。").text_color(danger);
+            }
+            ui.row().w_fill().items_center().gap(10).children(|ui| {
+                let mut items=vec![(String::new(),format!("查看或搜索游戏 · {} 项",settings.games.len()))];
+                items.extend(settings.games.iter().map(|n|(n.clone(),n.clone())));
+                ui.combobox(&mut self.selected_game,&items).w_fill();
+                if ui.button("移除").outline().disabled(self.selected_game.is_empty()).clicked() {
+                    settings.games.retain(|g|g!=&self.selected_game);
+                    self.selected_game.clear();
+                }
+            });
+            ui.row().w_fill().items_center().gap(10).children(|ui| {
+                ui.text_input(&mut self.game_name).placeholder(if cfg!(windows) {
+                    "游戏程序名，例如 Game.exe"
+                } else {"窗口类名或应用 ID，例如 steam_app_730"}).w_fill();
+                #[cfg(windows)]
+                if ui.button("选程序").outline().clicked(){
+                    ui.show_file_dialog("game",cpui::FileDialog::open_file());
+                }
+                add = ui.button("添加").outline().disabled(self.game_name.trim().is_empty()).clicked();
+            });
+            #[cfg(target_os="linux")]
+            ui.text("X11 使用窗口管理器的全屏标记。GNOME Wayland 需要第 4 版窗口组件，更新后请注销重登。").text_sm().muted().w_fill();
+        });
+        if add {
+            let result = settings.add(&self.game_name);
+            if result.is_ok() {
+                self.selected_game = self.game_name.trim().into();
+                self.game_name.clear();
+            }
+            self.report(result, "已添加游戏，保存后生效");
+        }
+    }
+
     fn settings(&mut self, ui: &mut Ui<'_>) {
         ui.title("设置");
         ui.card().w_fill().gap(14).p(18).children(|ui| {
@@ -773,6 +847,7 @@ impl Studio {
                 .muted()
                 .text_sm();
         });
+        self.game_settings(ui);
         let can_install = !self.dirty() && self.sync.task.is_none();
         self.updates
             .settings(ui, &mut self.draft.auto_update, can_install);
@@ -881,6 +956,7 @@ impl Studio {
         self.layer = 0;
         self.edit = Default::default();
         self.commit(next)?;
+        self.game = Default::default();
         self.stop_services(6);
         self.engine.take();
         self.sync.pending = None;
@@ -1070,9 +1146,10 @@ impl App for Studio {
         if self.updates.installed {
             let active = self.active();
             #[cfg(target_os = "linux")]
-            self.system
-                .restart
-                .store(tray::RESTART | active, std::sync::atomic::Ordering::Release);
+            self.system.restart.store(
+                tray::RESTART | active | self.game.held,
+                std::sync::atomic::Ordering::Release,
+            );
             self.stop_services(active);
             app.quit();
             return;
@@ -1192,12 +1269,15 @@ impl App for Studio {
                                             self.editor(ui);
                                         } else {
                                             let choices = self.draft.choices();
-                                            self.panel[self.page - 3].show(
+                                            if self.panel[self.page - 3].show(
                                                 ui,
                                                 &mut self.draft.peripherals,
                                                 &mut self.draft.profile.controls,
                                                 &choices,
-                                            );
+                                            ) {
+                                                self.output_panel = Some(self.page - 3);
+                                                self.start_capture(ui);
+                                            }
                                         }
                                     });
                             });
@@ -1216,6 +1296,32 @@ impl App for Studio {
 mod tests {
     use super::*;
     use cpui::{Context, Offscreen, Theme};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn device_capture_accepts_navigation_instead_of_activating_the_form() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut studio = Studio::load(dir.path().into())?;
+        studio.save()?;
+        studio.page = 4;
+        let mut target = Offscreen::new(1180., 760., 1.)?;
+        let mut ctx = Context::new(crate::desktop::light());
+        ctx.frame(&mut target, &mut studio);
+        for (key, output) in [
+            (cpui::Key::Enter, "Enter"),
+            (cpui::Key::Delete, "Delete"),
+            (cpui::Key::Home, "Home"),
+        ] {
+            studio.output_panel = Some(1);
+            studio.capture = Some(crate::capture::Capture::new("auto", false));
+            ctx.input.push_shortcut(cpui::Shortcut::new(key));
+            ctx.frame(&mut target, &mut studio);
+            assert!(studio.capture.is_none());
+            assert_eq!(studio.draft.profile.controls.bindings[0].output, output);
+            assert!(studio.saved.profile.controls.bindings.is_empty());
+        }
+        Ok(())
+    }
 
     #[test]
     fn render_flow() -> Result<()> {

@@ -420,3 +420,44 @@ fn foreground_helper_and_manual_picker_use_the_same_local_binding() {
     daemon.kill().unwrap();
     daemon.wait().unwrap();
 }
+
+#[test]
+fn fullscreen_preferences_stay_local_and_pad_keys_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let call = |args: &[&str], ok| run(dir.path(), args, "", ok);
+    call(&["pad", "bind", "base", "A", "Enter", "tap"], true);
+    call(&["pad", "bind", "base", "B", "Delete", "hold"], true);
+    call(&["pad", "layer", "add", "RB", "More"], true);
+    call(&["pad", "bind", "RB", "A", "Home", "tap"], true);
+    let base = call(&["pad", "layer", "show", "base"], true);
+    assert_eq!(base["bindings"][0]["output"], "Enter");
+    assert_eq!(base["bindings"][1]["output"], "Delete");
+    assert_eq!(
+        call(&["pad", "layer", "show", "RB"], true)["bindings"][0]["output"],
+        "Home"
+    );
+    let original = call(&["config", "get"], true);
+    let settings = call(&["game", "status"], true);
+    for field in ["enabled", "keyboard", "mouse", "pad"] {
+        assert_eq!(settings[field], true);
+    }
+    call(&["game", "add", "Private.exe"], true);
+    call(&["game", "add", "private.exe"], false);
+    call(&["game", "add", "/tmp/test"], false);
+    call(&["game", "devices"], false);
+    call(&["game", "devices", "keyboard", "pad"], true);
+    call(&["game", "off"], true);
+    let settings = call(&["game", "status"], true);
+    assert_eq!(settings["enabled"], false);
+    assert_eq!(settings["mouse"], false);
+    assert!(
+        settings["games"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "Private.exe")
+    );
+    assert_eq!(call(&["config", "get"], true), original);
+    call(&["game", "remove", "PRIVATE.EXE"], true);
+    call(&["game", "on"], true);
+}

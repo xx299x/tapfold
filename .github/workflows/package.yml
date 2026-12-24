@@ -60,7 +60,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdbus-1-dev libgdk-pixbuf-2.0-dev librsvg2-common libxkbcommon-dev fonts-noto-cjk desktop-file-utils dbus-daemon
+          sudo apt-get install -y libdbus-1-dev libgdk-pixbuf-2.0-dev librsvg2-common libxkbcommon-dev fonts-noto-cjk desktop-file-utils dbus-daemon xvfb xauth
           desktop-file-validate packaging/tapfold.desktop
       - name: Set up stable Rust
         run: |
@@ -79,6 +79,9 @@ jobs:
           restore-keys: cargo-v1-${{ matrix.os }}-
       - run: cargo clippy --locked --release --all-targets -- -D warnings
       - run: cargo test --locked --release
+      - name: Exercise game pause and resume on a private display
+        if: runner.os == 'Linux'
+        run: TAPFOLD_ISOLATED_X11=1 XDG_SESSION_TYPE=x11 xvfb-run -a cargo test --locked --release --bin tapfold isolated_fullscreen_game_cycle -- --ignored
       - name: Verify Windows keyboard service starts without a visible console
         if: runner.os == 'Windows'
         run: cargo test --locked --release --bin tapfold windows_background_keyboard_has_no_visible_console -- --ignored

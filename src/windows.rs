@@ -11,7 +11,7 @@ mod win32;
 #[cfg(target_os = "linux")]
 pub use crate::applications::gnome::{icon, windows};
 #[cfg(windows)]
-pub use win32::{activate, icon, windows};
+pub use win32::{activate, fullscreen, icon, windows};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Window {

@@ -11,6 +11,7 @@ mod backend;
 mod cloud;
 mod config;
 mod desktop;
+mod fullscreen;
 #[cfg(target_os = "linux")]
 mod launch;
 mod profile;

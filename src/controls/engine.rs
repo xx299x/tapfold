@@ -319,6 +319,33 @@ mod tests {
     const CTRL: Key = Code(29, 17);
     const WIN: Key = Code(125, 91);
     #[test]
+    fn gamepad_sends_single_keys_on_base_and_held_layers() {
+        for (name, code) in [
+            ("Enter", Code(28, 13)),
+            ("Delete", Code(111, 46)),
+            ("Home", Code(102, 36)),
+        ] {
+            for tap in [true, false] {
+                for prefix in [None, Some(RB)] {
+                    let mut e = Engine::default();
+                    crate::controls::set_mapping(&mut e.config, A, prefix, name, tap);
+                    e.config.validate().unwrap();
+                    if let Some(button) = prefix {
+                        e.button(button, true);
+                    }
+                    e.button(A, true);
+                    e.button(A, true);
+                    assert_eq!(e.queue.len(), if tap { 2 } else { 1 });
+                    if let Some(button) = prefix {
+                        e.button(button, false);
+                    }
+                    e.button(A, false);
+                    assert_eq!(e.queue, [Event::Key(code, true), Event::Key(code, false)]);
+                }
+            }
+        }
+    }
+    #[test]
     fn window_action_fires_once_without_synthesizing_a_key() {
         let mut e = Engine::default();
         e.config.bindings.push(Binding {

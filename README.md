@@ -44,7 +44,7 @@ Linux 启用时自动查找当前座席的实体键盘，排除虚拟输入和�
 
 ## 窗口管理
 
-1. Windows 可直接使用普通桌面程序。GNOME 用户请先在「设置 → GNOME 窗口管理」安装或更新 Tapfold 组件，注销并重新登录后，在窗口管理页刷新。旧组件需更新到第 3 版才能选择窗口。
+1. Windows 可直接使用普通桌面程序。GNOME 用户请先在「设置 → GNOME 窗口管理」安装或更新 Tapfold 组件，注销并重新登录后，在窗口管理页刷新。选择窗口需要第 3 版或更高版本。
 2. 新方案默认用 **Space + F1** 打开收藏确认框。升级保留原键位，在「窗口管理 → 设置快捷键」自行选择入口。也可以直接「添加窗口」，按应用或标题搜索。
 3. 确认收藏前，可点「点击录入快捷键」，按住 Space 再按 1，全部松开。也可以用 Ctrl + Shift + P 或手动选层。确认时才创建缺少的键层，已有动作须勾选替换。只收藏也可以，稍后点收藏旁的「设置快捷键」。
 4. 按 **Space + 1** 唤起所选窗口。原窗口已关闭时优先切回该应用的其他窗口，找不到运行窗口时再尝试启动。不同文档可分别收藏。跨会话保留应用关联，不保证恢复原文档。受系统保护的窗口和缺少独立启动入口的程序可能不可用。
@@ -153,11 +153,29 @@ tapfold startup auto keyboard
 - 「重启运行中的服务」重新读取已保存到应用的设置并重建输入服务。「重启 Tapfold」重启应用并尝试恢复之前运行的服务。
 - 「退出 Tapfold」停止所有服务并移除托盘图标。首次设置完成前、修改未保存时，启动相关菜单会置灰。
 
+## 全屏游戏自动暂停
+
+「设置 → 全屏游戏」默认开启。前台游戏在名单里并且全屏时，Tapfold 暂停已启用的键盘、鼠标和手柄映射。退出全屏或切到其他应用时只恢复本次自动暂停的设备。进入和退出分别等待约 450 ms 和 850 ms 再切换，键盘引擎重启还需要短暂初始化。托盘可选择「立即恢复映射」或「离开游戏后保持暂停」。普通最大化窗口和名单外的全屏视频不会触发。
+
+可以更改暂停的设备，在游戏列表中搜索、移除或添加游戏，最后点击保存。列表与开关只保存在这台电脑，不上传 Gist。
+
+- Windows 按游戏的可执行文件名匹配。点击「选程序」选择游戏本体的 EXE，再点击「添加」。窗口需覆盖整块显示器，含无边框全屏。受系统保护且无法查询进程名的窗口可能无法识别。
+- Linux 可填写窗口类名或应用 ID。GNOME Wayland 需在「设置 → GNOME 窗口管理」更新至第 4 版组件并注销重登。X11 使用窗口管理器提供的前台窗口与全屏标记。其他 Wayland 桌面暂不支持检测。
+
+```sh
+tapfold game status
+tapfold game add "Example Game.exe"
+tapfold game devices keyboard mouse pad
+tapfold game remove "Example Game.exe"
+tapfold game off
+tapfold game on
+```
+
 ## 鼠标和手柄
 
 键盘、鼠标、手柄分别启停。鼠标默认识别全部兼容接口，手柄默认选择第一台，也可指定一个设备。页面会自动刷新设备列表，启用时按当前列表连接。Linux 按需授权，授权后当前账号的其他程序也能读写对应设备和虚拟输入设备。没有连接硬件时也能编辑方案。
 
-点击鼠标图中的按键或对应引线标注，或点手柄图上的按键，选择输出类型、快捷键和点按或持续按住。保存后点击对应设备的启用按钮。鼠标中键和两个侧键可映射，左右键和滚轮保持原操作。
+选中手柄或鼠标图上的按键，点「录入按键」，在键盘上按下并松开 Enter、Delete、Home 或 Ctrl+Home。也可以点「选择单键」，直接选回车、删除、方向键等。Esc 取消录入，绑定 Esc 时请用列表。可选点按一次或持续按住，基础层和组合层都可用。保存后点击对应设备的启用按钮。鼠标中键和两个侧键可映射，左右键和滚轮保持原操作。
 
 ![鼠标按键](docs/mouse.png)
 
@@ -179,7 +197,7 @@ tapfold startup auto keyboard
 | 左摇杆 / 右摇杆 | 移动指针 / 滚动页面 |
 | 按住 LB | 临时降至设定的精细速度，默认 20% |
 
-在「新增键层」指定同一设备的按住键。按下前缀再按触发键，任一键松开即释放组合。若前缀也有单键动作，设为点按后，单独松开才会触发。输出支持 Ctrl、Win、Alt、Shift 的任意组合，可加一个字母、数字、F1 到 F12、方向键、Space、Tab、Enter、Esc、Backspace、Delete、Home、End、PageUp 或 PageDown。MouseLeft、MouseRight 和 Fine 分别代表鼠标左右键与精细模式。
+在「新增键层」指定同一设备的按住键。按下前缀再按触发键，任一键松开即释放组合。若前缀也有单键动作，设为点按后，单独松开才会触发。输出支持 Ctrl、Win、Alt、Shift 的任意组合，可加一个字母、数字、F1 到 F12、方向键、Space、Tab、Enter、Esc、Backspace、Insert、Delete、Home、End、PageUp 或 PageDown。MouseLeft、MouseRight 和 Fine 分别代表鼠标左右键与精细模式。
 
 鼠标、手柄均支持 `layer list / options / show / add / rename / edit / remove`。先用 `options` 查询按键和占用。绑定的最后一项 `tap` 表示点按，`hold` 表示持续按住。手柄还可用 `pad starter` 为未设置按键的手柄载入常用方案。
 
@@ -190,8 +208,11 @@ tapfold mouse bind Side Middle Ctrl+T tap
 tapfold mouse layer show Side
 tapfold mouse unbind Side Middle
 tapfold pad layer options
+tapfold pad bind base A Enter tap
+tapfold pad bind base B Delete tap
 tapfold pad layer add LB 阅读
 tapfold pad bind LB A PageDown tap
+tapfold pad bind LB B Home tap
 tapfold pad sticks LB scroll off
 tapfold pad sticks LB inherit
 tapfold pad tuning

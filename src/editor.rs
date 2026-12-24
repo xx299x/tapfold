@@ -156,7 +156,7 @@ impl Studio {
         }
     }
 
-    fn start_capture(&mut self, ui: &mut Ui<'_>) {
+    pub(super) fn start_capture(&mut self, ui: &mut Ui<'_>) {
         ui.clear_focus();
         self.edit.capture_issue = None;
         self.edit.combinations = false;
@@ -176,6 +176,7 @@ impl Studio {
     }
 
     fn stop_capture(&mut self) {
+        self.output_panel = None;
         if self.capture.take().is_some_and(|capture| capture.resume) {
             self.resume(1);
         }
@@ -219,11 +220,16 @@ impl Studio {
 
     pub(super) fn capture_ui(&mut self, ui: &mut Ui<'_>) {
         use crate::capture::LIMIT;
+        let output = self.output_panel;
         let cap = self.capture.as_mut().unwrap();
         let elapsed = cap.started.elapsed();
         if !ui.window_focused() || ui.take_key(cpui::Key::Escape) || elapsed >= LIMIT {
             self.stop_capture();
-            if elapsed >= LIMIT {
+            if output.is_some() {
+                if elapsed >= LIMIT {
+                    self.notice("录入超时，原按键未更改");
+                }
+            } else if elapsed >= LIMIT {
                 self.edit.capture_issue = Some(("录入已超时，未更改触发键".into(), None));
             } else {
                 self.edit.form = None;
@@ -231,14 +237,26 @@ impl Studio {
             ui.request_repaint();
             return;
         }
-        match cap.poll(ui.input(), &self.layout.kanata.keys) {
+        let result = if output.is_some() {
+            cap.poll_keys(ui.input()).and_then(|keys| {
+                keys.map(|keys| crate::capture::device_output(&keys))
+                    .transpose()
+            })
+        } else {
+            cap.poll(ui.input(), &self.layout.kanata.keys)
+        };
+        match result {
             Ok(None) => {}
             result => {
                 self.stop_capture();
-                match result {
-                    Ok(Some(id)) => self.preview_trigger(id),
-                    Err(e) => self.edit.capture_issue = Some((e.to_string(), None)),
-                    Ok(None) => unreachable!(),
+                match (output, result) {
+                    (Some(index), Ok(Some(text))) => {
+                        self.panel[index].record_output(&mut self.draft.profile.controls, &text);
+                    }
+                    (Some(_), Err(e)) => self.report(Err(e), ""),
+                    (None, Ok(Some(id))) => self.preview_trigger(id),
+                    (None, Err(e)) => self.edit.capture_issue = Some((e.to_string(), None)),
+                    (_, Ok(None)) => unreachable!(),
                 }
                 ui.request_repaint();
                 return;
@@ -258,14 +276,14 @@ impl Studio {
             ui.card().w(600).p(28).gap(20).children(|ui| {
                 ui.row().w_fill().items_center().gap(10).children(|ui| {
                     ui.icon(IconName::Keyboard).size(22).text_color(accent);
-                    ui.heading("按下要用的触发键");
+                    ui.heading(if output.is_some() {"按下要输出的键盘按键"} else {"按下要用的触发键"});
                     ui.spacer();
                     ui.text(format_args!("{} 秒", LIMIT.as_secs()-elapsed.as_secs())).muted();
                 });
                 ui.row().w_fill().h(92).justify_center().items_center().rounded(12).bg(muted).children(|ui| {
                     ui.text(if label.is_empty() { "等待按键…" } else { &label }).text_size(24).font_semibold();
                 });
-                ui.text(if cap.window_only() {
+                ui.text(if output.is_some() { "按下 Enter、Delete、Home 等单键，或同时按下组合键。录入后可设置点按或持续按住。" } else if cap.window_only() {
                     "当前只有窗口按键可用。按一个键，或先按住修饰键再按触发键。系统快捷键可手动选择。"
                 } else {
                     "单键直接按下再松开。组合层先按住触发键，再按修饰键，例如空格 + Alt。松开后预览。"
@@ -275,7 +293,7 @@ impl Studio {
                     cancel = ui.button("取消录入").ghost().clicked();
                     ui.text("Esc").text_sm().muted();
                     ui.spacer();
-                    manual = ui.button("手动选择").outline().clicked();
+                    if output.is_none() {manual = ui.button("手动选择").outline().clicked();}
                 });
             });
         });

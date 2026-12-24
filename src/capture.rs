@@ -304,6 +304,52 @@ fn linux_key(code: u16) -> Option<&'static str> {
         .map(|entry| entry.0)
 }
 
+// Device outputs are keyboard chords, independent of keyboard trigger layers.
+pub fn device_output(keys: &[String]) -> Result<String> {
+    let mut modifiers = Vec::new();
+    let mut main = None;
+    for key in keys {
+        let k = normalized(key);
+        let name = match k {
+            "ctrl" => "Ctrl",
+            "super" => "Win",
+            "alt" => "Alt",
+            "shift" => "Shift",
+            "spc" => "Space",
+            "ret" => "Enter",
+            "bspc" => "Backspace",
+            "esc" => "Esc",
+            "ins" => "Insert",
+            "del" => "Delete",
+            "pgup" => "PageUp",
+            "pgdn" => "PageDown",
+            "home" => "Home",
+            "end" => "End",
+            "tab" => "Tab",
+            "left" => "Left",
+            "rght" => "Right",
+            "up" => "Up",
+            "down" => "Down",
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() || k.starts_with('f') => k,
+            _ => bail!("暂不支持该键，请重新录入或从单键列表中选择"),
+        };
+        if crate::profile::modifier(k) {
+            modifiers.push(name.to_owned());
+        } else {
+            ensure!(main.is_none(), "请按一个普通键，可同时按住修饰键");
+            main = Some(if name == k {
+                k.to_ascii_uppercase()
+            } else {
+                name.to_owned()
+            });
+        }
+    }
+    modifiers.extend(main);
+    let text = modifiers.join("+");
+    crate::controls::validate_chord(&text)?;
+    Ok(text)
+}
+
 pub fn shortcut(keys: &[String], layout: &[String]) -> Result<(String, String)> {
     let mut parts = keys.to_vec();
     if parts.len() > 1
@@ -340,6 +386,29 @@ pub fn shortcut(keys: &[String], layout: &[String]) -> Result<(String, String)> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn device_output_is_not_a_layer_trigger() {
+        for (key, output) in [
+            ("ret", "Enter"),
+            ("del", "Delete"),
+            ("home", "Home"),
+            ("ins", "Insert"),
+            ("pgdn", "PageDown"),
+            ("spc", "Space"),
+            ("f2", "F2"),
+        ] {
+            assert_eq!(device_output(&[key.into()]).unwrap(), output);
+        }
+        assert_eq!(
+            device_output(&["home".into(), "lctl".into()]).unwrap(),
+            "Ctrl+Home"
+        );
+        assert_eq!(
+            device_output(&["lctl".into(), "lmet".into()]).unwrap(),
+            "Ctrl+Win"
+        );
+        assert!(device_output(&["a".into(), "b".into()]).is_err());
+    }
     #[test]
     fn physical_chord_waits_for_release_and_ignores_repeat() {
         let mut chord = Chord::default();

@@ -549,7 +549,8 @@ pub fn output(action: &str) -> Result<String> {
                 "alt" => "lalt",
                 "win" | "super" | "meta" => "lmet",
                 "space" => "spc",
-                "enter" => "ret",
+                "enter" | "return" => "ret",
+                "insert" => "ins",
                 "backspace" => "bspc",
                 "delete" => "del",
                 "pageup" => "pgup",
@@ -627,6 +628,8 @@ pub struct State {
     #[serde(default)]
     pub auto_update: bool,
     #[serde(default)]
+    pub fullscreen: crate::fullscreen::Settings,
+    #[serde(default)]
     pub peripherals: crate::controls::Devices,
     pub profile: Profile,
     pub device: String,
@@ -644,6 +647,7 @@ impl Default for State {
             backup_commands: Default::default(),
             auto_enable: [false; 3],
             auto_update: false,
+            fullscreen: Default::default(),
             peripherals: Default::default(),
             device: "auto".into(),
             gist: String::new(),
@@ -749,6 +753,7 @@ impl State {
     }
     pub fn validate(&self) -> Result<()> {
         self.profile.validate()?;
+        self.fullscreen.validate()?;
         for (id, f) in &self.favorites {
             ensure!(crate::windows::valid_id(id), "收藏编号无效");
             Local::App(f.target.clone()).validate()?;

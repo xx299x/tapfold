@@ -14,16 +14,9 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::*,
 };
 
-fn describe(hwnd: HWND, titles: bool) -> Option<Window> {
-    // SAFETY: the OS validates HWNDs. Out pointers refer to local buffers;
-    // OpenProcess grants query access only and the handle is closed below.
+fn process_image(hwnd: HWND) -> Option<(String, u32, FILETIME)> {
+    // SAFETY: query-only process handle, closed before returning.
     unsafe {
-        if hwnd.is_null()
-            || IsWindowVisible(hwnd) == 0
-            || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0
-        {
-            return None;
-        }
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, &mut pid);
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
@@ -39,7 +32,72 @@ fn describe(hwnd: HWND, titles: bool) -> Option<Window> {
         if !valid {
             return None;
         }
-        let desktop = String::from_utf16(&path[..len as usize]).ok()?;
+        Some((
+            String::from_utf16(&path[..len as usize]).ok()?,
+            pid,
+            created,
+        ))
+    }
+}
+
+// None means a transient focus change or an inaccessible desktop. No title is read.
+pub fn fullscreen() -> Option<Vec<String>> {
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow},
+    };
+    // SAFETY: Win32 validates the foreground HWND. All outputs are caller-owned.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        if hwnd == GetShellWindow()
+            || hwnd == GetDesktopWindow()
+            || IsWindowVisible(hwnd) == 0
+            || IsIconic(hwnd) != 0
+            || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0
+            || (IsZoomed(hwnd) != 0
+                && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION)
+        {
+            return Some(vec![]);
+        }
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut rect = RECT::default();
+        if monitor.is_null()
+            || GetMonitorInfoW(monitor, &mut info) == 0
+            || GetWindowRect(hwnd, &mut rect) == 0
+        {
+            return None;
+        }
+        let bounds = |r: RECT| [r.left, r.top, r.right, r.bottom];
+        if !crate::fullscreen::covers(bounds(rect), bounds(info.rcMonitor)) {
+            return Some(vec![]);
+        }
+        let name = process_image(hwnd).and_then(|(path, _, _)| {
+            std::path::Path::new(&path)
+                .file_name()?
+                .to_str()
+                .map(str::to_owned)
+        });
+        (GetForegroundWindow() == hwnd).then(|| vec![name.unwrap_or_default()])
+    }
+}
+
+fn describe(hwnd: HWND, titles: bool) -> Option<Window> {
+    // SAFETY: the OS validates HWNDs. Out pointers refer to local buffers.
+    unsafe {
+        if hwnd.is_null()
+            || IsWindowVisible(hwnd) == 0
+            || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0
+        {
+            return None;
+        }
+        let (desktop, pid, created) = process_image(hwnd)?;
         let path = std::path::Path::new(&desktop);
         if !matches!(path.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
             || matches!(

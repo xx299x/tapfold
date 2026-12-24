@@ -32,6 +32,7 @@ pub(crate) struct SystemTray {
 struct Status {
     active: u8,
     paused: u8,
+    held: u8,
     setup: bool,
     dirty: bool,
     update: bool,
@@ -48,6 +49,14 @@ impl Status {
         if self.update {
             menu = menu
                 .item(TrayItem::new("update", "新版已就绪…"))
+                .separator();
+        }
+        if self.held != 0 {
+            menu = menu
+                .item(
+                    TrayItem::new("game-resume", "全屏游戏中 · 立即恢复映射").disabled(!can_start),
+                )
+                .item(TrayItem::new("game-keep", "离开游戏后保持暂停"))
                 .separator();
         }
         if self.active != 0 || self.paused != 0 {
@@ -104,6 +113,7 @@ impl Status {
     fn tooltip(self) -> &'static str {
         match self.active {
             _ if self.setup => "Tapfold · 请完成首次设置",
+            _ if self.held != 0 => "Tapfold · 全屏游戏中，映射已自动暂停",
             KEYBOARD => "Tapfold · 键盘运行中",
             MOUSE => "Tapfold · 鼠标运行中",
             PAD => "Tapfold · 手柄运行中",
@@ -142,6 +152,10 @@ impl Studio {
             }
         }
     }
+    pub(super) fn manual_resume(&mut self, mask: u8) {
+        self.game.manual(mask);
+        self.resume(mask);
+    }
     pub(crate) fn resume(&mut self, mask: u8) {
         if self.onboarding.is_some() {
             return;
@@ -175,6 +189,7 @@ impl Studio {
         let status = Status {
             active,
             paused: self.system.paused,
+            held: self.game.held,
             setup: self.onboarding.is_some(),
             dirty: self.dirty(),
             update: self.updates.available(),
@@ -262,6 +277,19 @@ impl Studio {
                 show(app, None);
             }
         }
+        if self.capture.is_none() && !self.windows.recording() {
+            let active = self.active();
+            let (stop, resume) = self.game.poll(&self.saved.fullscreen, active, app.waker());
+            if stop != 0 {
+                self.stop_services(stop);
+            }
+            if resume != 0 {
+                self.resume(resume);
+                if self.failed {
+                    show(app, None);
+                }
+            }
+        }
         let events: Vec<_> = self.system.tray.iter().flat_map(Tray::events).collect();
         for event in events {
             let cmd = match &event {
@@ -280,7 +308,7 @@ impl Studio {
                     if cmd == "restart" {
                         self.system
                             .restart
-                            .store(RESTART | active, Ordering::Release);
+                            .store(RESTART | active | self.game.held, Ordering::Release);
                     }
                     self.stop_services(active);
                     app.quit();
@@ -295,8 +323,14 @@ impl Studio {
                     show(app, None);
                     continue;
                 }
+                "game-keep" if self.game.held != 0 => {
+                    self.system.paused = self.game.held;
+                    self.game.manual(7);
+                    self.notice("离开游戏后保持暂停");
+                }
                 "toggle" if active != 0 => {
-                    self.system.paused = active;
+                    self.system.paused = active | self.game.held;
+                    self.game.manual(7);
                     self.stop_services(active);
                     self.notice("全部服务已暂停");
                 }
@@ -314,10 +348,11 @@ impl Studio {
                     show(app, None);
                     continue;
                 }
-                "toggle" => self.resume(self.system.paused),
-                "keyboard" => self.resume(KEYBOARD),
-                "mouse" => self.resume(MOUSE),
-                "pad" => self.resume(PAD),
+                "game-resume" if self.game.held != 0 => self.manual_resume(self.game.held),
+                "toggle" => self.manual_resume(self.system.paused),
+                "keyboard" => self.manual_resume(KEYBOARD),
+                "mouse" => self.manual_resume(MOUSE),
+                "pad" => self.manual_resume(PAD),
                 _ => continue,
             }
             if self.failed {
@@ -355,6 +390,7 @@ mod tests {
         let status = Status {
             active: 0,
             paused: 0,
+            held: 0,
             setup: false,
             dirty: false,
             update: false,
@@ -371,6 +407,12 @@ mod tests {
             paused: KEYBOARD | MOUSE,
             ..status
         };
+        let game = Status {
+            held: KEYBOARD | PAD,
+            ..status
+        };
+        assert_ne!(game.menu(), status.menu());
+        assert_ne!(game.tooltip(), paused.tooltip());
         assert_ne!(keyboard.menu(), mouse.menu());
         assert_ne!(paused.menu(), status.menu());
         assert_ne!(

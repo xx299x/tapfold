@@ -110,13 +110,23 @@ impl Panel {
     pub fn sidebar(&mut self, ui: &mut Ui<'_>, c: &mut Controls) {
         self.layers.sidebar(ui, c, &mut self.selected);
     }
+    pub fn record_output(&self, c: &mut Controls, text: &str) {
+        let prefix = self.layers.prefix;
+        let tap = c
+            .bindings
+            .iter()
+            .find(|b| b.button == self.selected && b.prefix == prefix)
+            .is_none_or(|b| b.tap || super::validate_chord(&b.output).is_err());
+        set_mapping(c, self.selected, prefix, text, tap);
+    }
     pub fn show(
         &mut self,
         ui: &mut Ui<'_>,
         devices: &mut Devices,
         c: &mut Controls,
         windows: &[(String, String)],
-    ) {
+    ) -> bool {
+        let mut record = false;
         let mouse = self.mouse;
         let id = if mouse {
             &mut devices.mouse
@@ -212,13 +222,13 @@ impl Panel {
             });
         }
         if self.layers.form(ui, c, mouse) {
-            return;
+            return false;
         }
         if !mouse && self.tab == 1 {
             sticks(ui, c, self.layers.prefix);
             graphs(ui, c, axes);
         } else {
-            bindings(
+            record = bindings(
                 ui,
                 c,
                 &mut self.selected,
@@ -232,6 +242,7 @@ impl Panel {
             let danger = ui.theme().danger;
             ui.text(err).text_color(danger);
         }
+        record
     }
 }
 
@@ -266,7 +277,8 @@ fn bindings(
     held: &[Button],
     axes: [f32; 4],
     windows: &[(String, String)],
-) {
+) -> bool {
+    let mut record = false;
     let mouse = selected.mouse();
     let buttons = if mouse { MOUSE } else { PAD };
     let compact = crate::sidebar::pane_width(ui) < 780.;
@@ -393,6 +405,12 @@ fn bindings(
             .text_sm()
             .muted();
             ui.spacer();
+            record = ui
+                .button("录入按键")
+                .icon(IconName::Keyboard)
+                .outline()
+                .small()
+                .clicked();
             if !mouse && ui.button("摇杆精细模式").outline().small().clicked() {
                 set_mapping(c, *selected, prefix, "Fine", false);
             }
@@ -417,7 +435,7 @@ fn bindings(
                 _ => "",
             };
             let mut kinds = vec![
-                ("", "快捷键"),
+                ("", "键盘按键"),
                 ("MouseLeft", "鼠标左键"),
                 ("MouseRight", "鼠标右键"),
             ];
@@ -446,7 +464,7 @@ fn bindings(
                 changed |= ui
                     .text_input(&mut output)
                     .w_fill()
-                    .placeholder("输入快捷键，例如 Ctrl+Shift+P")
+                    .placeholder("Enter 或 Ctrl+Shift+P")
                     .changed();
             } else {
                 ui.spacer();
@@ -467,7 +485,37 @@ fn bindings(
             }
         });
         ui.row().w_fill().gap(8).items_center().children(|ui| {
-            ui.text("常用").text_sm().muted();
+            let mut single = "";
+            if ui
+                .select(
+                    &mut single,
+                    &[
+                        ("", "选择单键"),
+                        ("Enter", "回车 Enter"),
+                        ("Delete", "删除 Delete"),
+                        ("Home", "Home"),
+                        ("End", "End"),
+                        ("Backspace", "退格"),
+                        ("Tab", "Tab"),
+                        ("Space", "空格"),
+                        ("Esc", "Esc"),
+                        ("Insert", "Insert"),
+                        ("PageUp", "Page Up"),
+                        ("PageDown", "Page Down"),
+                        ("Up", "↑ 上"),
+                        ("Down", "↓ 下"),
+                        ("Left", "← 左"),
+                        ("Right", "→ 右"),
+                    ],
+                )
+                .w(116)
+                .changed()
+                && !single.is_empty()
+            {
+                output = single.into();
+                tap = true;
+                changed = true;
+            }
             for (name, key, once) in [
                 ("按住 Ctrl + Win", "Ctrl+Win", false),
                 ("复制", "Ctrl+C", true),
@@ -475,6 +523,9 @@ fn bindings(
                 ("撤销", "Ctrl+Z", true),
                 ("切换窗口", "Alt+Tab", true),
             ] {
+                if compact && matches!(key, "Ctrl+Z" | "Alt+Tab") {
+                    continue;
+                }
                 if ui.button(name).small().outline().clicked() {
                     output = key.into();
                     tap = once;
@@ -494,6 +545,7 @@ fn bindings(
     .text_sm()
     .muted()
     .w_fill();
+    record
 }
 fn sticks(ui: &mut Ui<'_>, c: &mut Controls, prefix: Option<Button>) {
     let modes = if let Some(key) = prefix {

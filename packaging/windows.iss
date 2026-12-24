@@ -2,7 +2,7 @@
 AppId=Tapfold
 AppName=Tapfold
 SetupIconFile=tapfold.ico
-AppVersion=0.2.1
+AppVersion=0.2.2
 DefaultDirName={localappdata}\Programs\Tapfold
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible

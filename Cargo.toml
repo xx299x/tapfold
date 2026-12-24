@@ -1,6 +1,6 @@
 [package]
 name = "tapfold"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 description = "Keyboard layers for app switching, navigation, and window management"
 

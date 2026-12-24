@@ -170,7 +170,7 @@ impl Driver {
         match event {
             Event::Key(Key::Code(_, vk), down) => {
                 let mut flags = if down { 0 } else { KEYEVENTF_KEYUP };
-                if matches!(vk, 33..=40 | 46 | 91) {
+                if matches!(vk, 33..=40 | 45 | 46 | 91) {
                     flags |= KEYEVENTF_EXTENDEDKEY;
                 }
                 send(INPUT {

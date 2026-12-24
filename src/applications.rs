@@ -115,7 +115,8 @@ pub mod gnome {
         Ok(result)
     }
     pub fn connected() -> bool {
-        call("Ping", ()).is_ok_and(|s| matches!(s.as_str(), "tapfold-2" | "tapfold-3"))
+        call("Ping", ())
+            .is_ok_and(|s| matches!(s.as_str(), "tapfold-2" | "tapfold-3" | "tapfold-4"))
     }
     pub fn windows(focused: bool) -> Result<Vec<crate::windows::Window>> {
         let answer = call("Windows", (focused,))
@@ -124,8 +125,62 @@ pub mod gnome {
         Ok(serde_json::from_str(&answer)?)
     }
     pub fn supports_picker() -> bool {
-        call("Ping", ()).is_ok_and(|s| s == "tapfold-3")
+        call("Ping", ()).is_ok_and(|s| matches!(s.as_str(), "tapfold-3" | "tapfold-4"))
     }
+    pub fn supports_fullscreen() -> bool {
+        call("Ping", ()).is_ok_and(|s| s == "tapfold-4")
+    }
+
+    #[derive(Default)]
+    pub struct Fullscreen {
+        bus: Option<Connection>,
+        x11: Option<super::x11::Fullscreen>,
+        retry: Option<std::time::Instant>,
+    }
+
+    impl Fullscreen {
+        pub fn names(&mut self) -> Option<Vec<String>> {
+            if std::env::var_os("WAYLAND_DISPLAY").is_none()
+                && std::env::var("XDG_SESSION_TYPE").as_deref() != Ok("wayland")
+                && std::env::var_os("DISPLAY").is_some()
+            {
+                if self.x11.is_none() {
+                    self.x11 = super::x11::Fullscreen::connect().ok();
+                }
+                let result = self.x11.as_ref()?.names();
+                if result.is_err() {
+                    self.x11 = None;
+                }
+                return result.ok();
+            }
+            if self.retry.is_some_and(|t| t > std::time::Instant::now()) {
+                return None;
+            }
+            if self.bus.is_none() {
+                self.bus = Connection::new_session().ok();
+            }
+            let result = self.bus.as_ref().and_then(|bus| {
+                let proxy = bus.with_proxy(
+                    "org.gnome.Shell",
+                    "/io/tapfold/Windows",
+                    Duration::from_millis(450),
+                );
+                proxy
+                    .method_call::<(String,), _, _, _>(IFACE, "Fullscreen", ())
+                    .ok()
+            });
+            match result {
+                Some((s,)) if s == "locked" => None,
+                Some((s,)) => serde_json::from_str(&s).ok(),
+                None => {
+                    self.bus = None;
+                    self.retry = Some(std::time::Instant::now() + Duration::from_secs(5));
+                    None
+                }
+            }
+        }
+    }
+
     pub fn action(name: &str) -> Result<()> {
         let result = call("Action", (name,)).context("Tapfold GNOME 组件尚未连接")?;
         ensure!(result == "ok", "窗口操作未执行，{result}");
