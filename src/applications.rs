@@ -1,0 +1,266 @@
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Local {
+    Script(String),
+    App(Target),
+}
+#[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Target {
+    pub desktop: String,
+    pub class: String,
+    pub title: String,
+    pub mode: Mode,
+    pub command: String,
+}
+#[derive(Default, Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Focus,
+    #[default]
+    Toggle,
+    Cycle,
+}
+
+impl Local {
+    pub fn validate(&self) -> Result<()> {
+        let command = match self {
+            Self::Script(s) => {
+                ensure!(!s.trim().is_empty(), "请填写命令");
+                s
+            }
+            Self::App(t) => {
+                ensure!(
+                    !t.class.trim().is_empty() || !t.desktop.is_empty(),
+                    "请选应用或填写窗口类名"
+                );
+                ensure!(
+                    t.desktop.is_empty()
+                        || (t.desktop.ends_with(".desktop")
+                            && !t.desktop.contains(['/', '\\', '\0'])
+                            && !t.desktop.starts_with('-')),
+                    "无效的桌面应用 ID"
+                );
+                ensure!(
+                    t.class.len() <= 256
+                        && t.title.len() <= 512
+                        && !t.class.contains('\0')
+                        && !t.title.contains('\0'),
+                    "窗口匹配条件无效"
+                );
+                &t.command
+            }
+        };
+        ensure!(
+            !command.contains('\0') && command.len() <= 8192,
+            "命令无效或过长"
+        );
+        Ok(())
+    }
+}
+#[cfg(target_os = "linux")]
+mod x11;
+#[cfg(target_os = "linux")]
+pub mod gnome {
+    use super::*;
+    use anyhow::{Context, bail};
+    use dbus::blocking::Connection;
+    use std::{
+        collections::BTreeMap,
+        fs,
+        path::{Path, PathBuf},
+        process::Command,
+        time::Duration,
+    };
+
+    const ID: &str = "tapfold@local";
+    const IFACE: &str = "io.tapfold.Windows";
+    fn call(method: &str, args: impl dbus::arg::AppendAll) -> Result<String> {
+        let conn = Connection::new_session()?;
+        let proxy = conn.with_proxy(
+            "org.gnome.Shell",
+            "/io/tapfold/Windows",
+            Duration::from_millis(1200),
+        );
+        let (result,): (String,) = proxy.method_call(IFACE, method, args)?;
+        Ok(result)
+    }
+    pub fn connected() -> bool {
+        call("Ping", ()).is_ok_and(|s| s == "tapfold-2")
+    }
+    pub fn action(name: &str) -> Result<()> {
+        let result = call("Action", (name,)).context("Tapfold GNOME 组件尚未连接")?;
+        ensure!(result == "ok", "窗口操作未执行，{result}");
+        Ok(())
+    }
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Decision {
+        Handled,
+        Launch,
+    }
+
+    fn decision(response: &str) -> Result<Decision> {
+        match response {
+            "launch" => Ok(Decision::Launch),
+            "focused" | "minimized" | "pending" => Ok(Decision::Handled),
+            "unmatched" => bail!("应用已运行，但窗口未匹配。请检查窗口类名和标题条件。"),
+            "locked" => bail!("桌面已锁定"),
+            _ => bail!("窗口状态不明确，已阻止重复启动"),
+        }
+    }
+
+    pub fn request(t: &Target) -> Result<Decision> {
+        let mode = match t.mode {
+            Mode::Focus => "focus",
+            Mode::Toggle => "toggle",
+            Mode::Cycle => "cycle",
+        };
+        // Only a positive grant from the compositor can start an app.
+        // UnknownMethod (including an old bridge), timeouts and D-Bus failures
+        // say nothing about whether the app is already running.
+        match call("Request", (&t.desktop, &t.class, &t.title, mode)) {
+            Ok(s) => decision(&s),
+            Err(e)
+                if e.downcast_ref::<dbus::Error>().is_some_and(|e| {
+                    matches!(
+                        e.name(),
+                        Some(
+                            "org.freedesktop.DBus.Error.UnknownMethod"
+                                | "org.freedesktop.DBus.Error.UnknownObject"
+                                | "org.freedesktop.DBus.Error.ServiceUnknown"
+                        )
+                    )
+                }) =>
+            {
+                super::x11::activate(t).context(
+                    "GNOME 窗口组件未连接，已阻止新建窗口。请注销并重新登录后再打开 Tapfold",
+                )?;
+                Ok(Decision::Handled)
+            }
+            Err(e) => Err(e.context("无法确认窗口状态，已阻止新建窗口")),
+        }
+    }
+
+    #[test]
+    fn only_a_launch_grant_can_start_a_process() {
+        assert_eq!(decision("launch").unwrap(), Decision::Launch);
+        for s in ["pending", "focused", "minimized"] {
+            assert_eq!(decision(s).unwrap(), Decision::Handled);
+        }
+        for s in ["missing", "locked", "unmatched", "", "failed"] {
+            assert!(decision(s).is_err());
+        }
+    }
+
+    fn data() -> Result<PathBuf> {
+        dirs::data_local_dir().context("无法定位用户应用目录")
+    }
+    fn extension() -> Result<PathBuf> {
+        Ok(data()?.join("gnome-shell/extensions").join(ID))
+    }
+    pub fn installed() -> bool {
+        extension().is_ok_and(|p| p.join("extension.js").is_file())
+    }
+    pub fn install() -> Result<()> {
+        let dest = extension()?;
+        fs::create_dir_all(&dest)?;
+        for (name, content) in [
+            (
+                "extension.js",
+                include_str!("../packaging/gnome/extension.js"),
+            ),
+            (
+                "metadata.json",
+                include_str!("../packaging/gnome/metadata.json"),
+            ),
+        ] {
+            let path = dest.join(name);
+            if fs::read_to_string(&path).is_ok_and(|s| s == content) {
+                continue;
+            }
+            let file = tempfile::NamedTempFile::new_in(&dest)?;
+            fs::write(file.path(), content)?;
+            file.persist(path)?;
+        }
+        // GNOME discovers new local extensions at login. Update the preference
+        // without touching the other entries, even if this session predates it.
+        let js = r#"const Gio=imports.gi.Gio;
+        const settings=new Gio.Settings({schema_id:'org.gnome.shell'});
+        const id='tapfold@local';
+        const enabled=settings.get_strv('enabled-extensions');
+        const disabled=settings.get_strv('disabled-extensions');
+        if(disabled.includes(id)) settings.set_strv('disabled-extensions',disabled.filter(x=>x!==id));
+        if(!enabled.includes(id)) settings.set_strv('enabled-extensions',[...enabled,id]);
+        Gio.Settings.sync();
+        if(!settings.get_strv('enabled-extensions').includes(id)) throw Error('cannot enable extension');"#;
+        ensure!(
+            Command::new("/usr/bin/gjs")
+                .args(["-c", js])
+                .status()?
+                .success(),
+            "请在 GNOME 扩展管理器中启用 Tapfold"
+        );
+        Ok(())
+    }
+    fn roots() -> Vec<PathBuf> {
+        let mut roots: Vec<_> = dirs::data_local_dir().into_iter().collect();
+        let dirs = std::env::var_os("XDG_DATA_DIRS")
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        roots.extend(std::env::split_paths(&dirs).filter(|d| d.is_absolute()));
+        roots.into_iter().map(|p| p.join("applications")).collect()
+    }
+    pub fn launch(id: &str) -> Result<()> {
+        let path = roots()
+            .iter()
+            .map(|r| r.join(id))
+            .find(|p| p.is_file())
+            .context("找不到应用启动文件")?;
+        let mut gio = Command::new("/usr/bin/gio");
+        gio.arg("launch").arg(path);
+        crate::launch::start(gio, id)
+    }
+    fn app_name(path: &Path) -> Option<String> {
+        let text = fs::read_to_string(path).ok()?;
+        let mut name = None;
+        let mut zh = None;
+        for line in text
+            .lines()
+            .skip_while(|s| s.trim() != "[Desktop Entry]")
+            .skip(1)
+        {
+            if line.starts_with('[') {
+                break;
+            }
+            if matches!(line, "Hidden=true" | "NoDisplay=true") {
+                return None;
+            }
+            if let Some(v) = line.strip_prefix("Name=") {
+                name = Some(v.into());
+            }
+            if let Some(v) = line.strip_prefix("Name[zh_CN]=") {
+                zh = Some(v.into());
+            }
+        }
+        zh.or(name)
+    }
+    pub fn apps() -> Vec<(String, String)> {
+        let mut found = BTreeMap::new();
+        for root in roots() {
+            for f in fs::read_dir(root).into_iter().flatten().flatten() {
+                let id = f.file_name().to_string_lossy().to_string();
+                if id.ends_with(".desktop")
+                    && let Some(title) = app_name(&f.path())
+                {
+                    found.entry(id).or_insert(title);
+                }
+            }
+        }
+        let mut choices: Vec<_> = found.into_iter().collect();
+        choices.sort_by_cached_key(|(_, name)| name.to_lowercase());
+        choices.insert(0, (String::new(), "自定义匹配".into()));
+        choices
+    }
+}

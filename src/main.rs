@@ -1,0 +1,27 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod applications;
+mod controls;
+mod sidebar;
+mod startup;
+mod studio;
+
+mod backend;
+mod cloud;
+mod config;
+mod desktop;
+#[cfg(target_os = "linux")]
+mod launch;
+mod profile;
+
+mod capture;
+mod cli;
+
+fn main() -> std::process::ExitCode {
+    match cli::run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("{}", serde_json::json!({"error":format!("{err:#}")}));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}

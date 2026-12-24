@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Tapfold
+Comment=Configure keyboard layers and shortcuts
+Comment[zh_CN]=配置键盘层和快捷键
+Exec=tapfold
+Icon=tapfold
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=keyboard;shortcuts;remap;Kanata;
+StartupWMClass=tapfold

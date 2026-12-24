@@ -1,0 +1,13 @@
+/target
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.kdb
+*.log
+linux.json
+windows.json
+superkey.json
+tapfold-linux.json
+tapfold-windows.json

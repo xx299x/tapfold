@@ -1,0 +1,158 @@
+name: Desktop CI and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check tracked files, installer versions and bundled Kanata
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          grep -Fx "AppVersion=$version" packaging/windows.iss
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+          jq -r '.binaries[] | "\(.sha256)  vendor/kanata/\(.path)"' vendor/kanata/manifest.json | sha256sum -c -
+          if git ls-files | grep -Ei '(^|/)(\.env(\..*)?|linux\.json|windows\.json|superkey\.json|.*\.(pem|pfx|key|log|kdbx|kdb))$'; then exit 1; fi
+      - name: Scan for secrets
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" dir --redact --no-banner --ignore-gitleaks-allow .
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev libxkbcommon-dev fonts-noto-cjk desktop-file-utils dbus-daemon
+          desktop-file-validate packaging/tapfold.desktop
+      - name: Set up stable Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add clippy
+          rustc -Vv
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+          key: cargo-v1-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-v1-${{ matrix.os }}-
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo test --locked --release
+      - name: Package and check DEB
+        if: runner.os == 'Linux'
+        run: |
+          packaging/linux-deb.sh
+          mkdir dist
+          cp target/tapfold_*_amd64.deb dist/Tapfold-linux-amd64.deb
+          sudo dpkg -i dist/*.deb
+          tapfold -V
+          tapfold config check
+      - name: Package and check Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup --yes --no-progress }
+          & $iscc packaging\windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory dist
+          Copy-Item target\Tapfold-windows-x64-setup.exe dist
+          $install = Start-Process .\dist\Tapfold-windows-x64-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($install.ExitCode) { exit $install.ExitCode }
+          $check = Start-Process "$env:LOCALAPPDATA\Programs\Tapfold\tapfold.exe" -ArgumentList 'config','check' -Wait -PassThru
+          exit $check.ExitCode
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: installer-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [audit, build]
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: dist
+      - name: Prepare release manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/contents/assets/release.pub?ref=$GITHUB_SHA" --jq .content | base64 -d > ../key.hex
+          sha256sum Tapfold-linux-amd64.deb Tapfold-windows-x64-setup.exe > SHA256SUMS
+          jq -n --arg version "${GITHUB_REF_NAME#v}" --arg linux "$(awk 'NR==1 {print $1}' SHA256SUMS)" --arg windows "$(awk 'NR==2 {print $1}' SHA256SUMS)" \
+            '{version:$version,linux:$linux,windows:$windows}' > tapfold-update.json
+      - name: Sign and verify Ed25519 manifest
+        working-directory: dist
+        env:
+          RELEASE_KEY: ${{ secrets.TAPFOLD_RELEASE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_KEY"
+          openssl pkeyutl -sign -rawin -inkey <(printf '%s\n' "$RELEASE_KEY") -in tapfold-update.json -out tapfold-update.sig
+          openssl pkey -in <(printf '%s\n' "$RELEASE_KEY") -pubout -out ../public.pem
+          test "$(openssl pkey -pubin -in ../public.pem -outform DER | tail -c 32 | xxd -p -c 32)" = "$(cat ../key.hex)"
+          openssl pkeyutl -verify -rawin -pubin -inkey ../public.pem -in tapfold-update.json -sigfile tapfold-update.sig
+      - name: Publish both installers atomically
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Tapfold $GITHUB_REF_NAME" \
+            --notes "Windows x64 请下载 setup.exe，Linux x64（Debian / Ubuntu）请下载 .deb。安装前请核对 SHA256SUMS。更新器会验证 Ed25519 签名和安装包摘要。" \
+            Tapfold-linux-amd64.deb Tapfold-windows-x64-setup.exe SHA256SUMS tapfold-update.json tapfold-update.sig
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

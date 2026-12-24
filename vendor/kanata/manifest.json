@@ -1,0 +1,20 @@
+{
+  "$schemaVersion": 1,
+  "upstream": {
+    "project": "jtroo/kanata",
+    "version": "1.11.0",
+    "release": "v1.11.0"
+  },
+  "binaries": {
+    "linux-x86_64": {
+      "path": "linux-x86_64/kanata",
+      "variant": "cmd_allowed",
+      "sha256": "6de4ca434c52bac7328a2f9c15220741a6119fc41d79114b9d784e0f0854f8dc"
+    },
+    "windows-x86_64": {
+      "path": "windows-x86_64/kanata.exe",
+      "variant": "tty_winIOv2_cmd_allowed",
+      "sha256": "f76b987849d66a06f927b771bfd28c4c809f6da51d977245c7d800aea34d2632"
+    }
+  }
+}
