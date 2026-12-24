@@ -2966,7 +2966,7 @@ checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
 name = "tapfold"
-version = "0.1.0-dev.6"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "cpui",
@@ -2976,7 +2976,9 @@ dependencies = [
  "evdev",
  "keyring",
  "libc",
+ "ring",
  "rustls",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",

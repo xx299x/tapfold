@@ -2,6 +2,8 @@
 mod editor;
 #[path = "tray.rs"]
 pub(crate) mod tray;
+#[path = "updates.rs"]
+mod updates;
 use crate::{
     backend::{self, Engine},
     cloud::{self, Job, Reply},
@@ -53,6 +55,7 @@ pub struct Studio {
     #[cfg(target_os = "linux")]
     gnome_status: Option<(bool, bool)>,
     sync: SyncPanel,
+    updates: updates::Updates,
     message: String,
     failed: bool,
     next_refresh: std::time::Instant,
@@ -110,6 +113,7 @@ impl Studio {
             #[cfg(target_os = "linux")]
             gnome_status: None,
             sync,
+            updates: Default::default(),
             message: String::new(),
             failed: false,
             next_refresh: std::time::Instant::now(),
@@ -163,7 +167,8 @@ impl Studio {
         self.draft = next;
     }
     fn dirty(&self) -> bool {
-        self.draft.auto_enable != self.saved.auto_enable
+        self.draft.auto_update != self.saved.auto_update
+            || self.draft.auto_enable != self.saved.auto_enable
             || self.draft.commands != self.saved.commands
             || self.draft.profile != self.saved.profile
             || self.draft.device != self.saved.device
@@ -380,6 +385,12 @@ impl Studio {
             ui.spacer();
             if self.dirty() {
                 self.save_row(ui);
+            }
+            if self.updates.available()
+                && self.page != 1
+                && ui.button("新版已就绪").small().outline().clicked()
+            {
+                self.page = 1;
             }
             for (id, icon, name) in [
                 (2, IconName::Cloud, "同步"),
@@ -755,6 +766,9 @@ impl Studio {
                 .muted()
                 .text_sm();
         });
+        let can_install = !self.dirty() && self.sync.task.is_none();
+        self.updates
+            .settings(ui, &mut self.draft.auto_update, can_install);
         ui.heading("键盘与长按");
         self.device_panel(ui);
         ui.separator();
@@ -1038,10 +1052,25 @@ impl App for Studio {
         {
             self.cancel_capture();
         }
+        self.updates
+            .poll(self.onboarding.is_none() && self.saved.auto_update, app);
+        if self.updates.installed {
+            let active = self.active();
+            #[cfg(target_os = "linux")]
+            self.system
+                .restart
+                .store(tray::RESTART | active, std::sync::atomic::Ordering::Release);
+            self.stop_services(active);
+            app.quit();
+            return;
+        }
         self.update_tray(app);
     }
     fn close_requested(&mut self, _: cpui::Window) -> bool {
         self.cancel_capture();
+        if self.updates.installing() {
+            return false;
+        }
         #[cfg(target_os = "linux")]
         {
             if self.granting.is_some() {
@@ -1063,6 +1092,16 @@ impl App for Studio {
         true
     }
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if self.updates.installing() {
+            ui.column()
+                .fill()
+                .items_center()
+                .justify_center()
+                .children(|ui| {
+                    ui.heading("正在安装更新，请确认系统提示…");
+                });
+            return;
+        }
         if self.capture.is_some() {
             self.capture_ui(ui);
             return;

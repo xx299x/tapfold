@@ -599,6 +599,8 @@ pub struct State {
     #[serde(default)]
     pub auto_enable: [bool; 3],
     #[serde(default)]
+    pub auto_update: bool,
+    #[serde(default)]
     pub peripherals: crate::controls::Devices,
     pub profile: Profile,
     pub device: String,
@@ -614,6 +616,7 @@ impl Default for State {
             commands: Default::default(),
             backup_commands: Default::default(),
             auto_enable: [false; 3],
+            auto_update: false,
             peripherals: Default::default(),
             device: "auto".into(),
             gist: String::new(),

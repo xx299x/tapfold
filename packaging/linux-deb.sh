@@ -13,6 +13,7 @@ for f in LICENSE GPL-3 manifest.json; do
     install -Dm644 "vendor/kanata/$f" "$dest/usr/share/doc/tapfold/kanata/$f"
 done
 install -Dm644 README.md "$dest/usr/share/doc/tapfold/README.md"
+install -Dm644 THIRD-PARTY-NOTICES.txt "$dest/usr/share/doc/tapfold/THIRD-PARTY-NOTICES.txt"
 for file in docs/*.png assets/*.png; do
     install -Dm644 "$file" "$dest/usr/share/doc/tapfold/$file"
 done

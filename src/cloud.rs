@@ -63,6 +63,28 @@ pub fn run(
     Ok((reply, false))
 }
 
+pub(crate) fn http_agent(redirects: u32, timeout: Duration) -> ureq::Agent {
+    #[cfg(target_os = "linux")]
+    #[allow(deprecated)] // rustls 0.23 still supports ring as a TLS provider.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let builder = ureq::Agent::config_builder();
+    #[cfg(windows)]
+    let builder = builder.tls_config(
+        ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build(),
+    );
+    builder
+        .timeout_global(Some(timeout))
+        .max_redirects(redirects)
+        .https_only(redirects > 0)
+        .http_status_as_error(false)
+        .user_agent("Tapfold/0.1")
+        .build()
+        .into()
+}
+
 struct Api<'a> {
     url: &'a str,
     token: &'a str,
@@ -70,24 +92,7 @@ struct Api<'a> {
 }
 impl<'a> Api<'a> {
     fn new(url: &'a str, token: &'a str) -> Self {
-        #[cfg(target_os = "linux")]
-        #[allow(deprecated)] // rustls 0.23 still supports ring as a TLS provider.
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let builder = ureq::Agent::config_builder();
-        #[cfg(windows)]
-        let builder = builder.tls_config(
-            ureq::tls::TlsConfig::builder()
-                .provider(ureq::tls::TlsProvider::NativeTls)
-                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                .build(),
-        );
-        let agent = builder
-            .timeout_global(Some(Duration::from_secs(20)))
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .user_agent("Tapfold/0.1")
-            .build()
-            .into();
+        let agent = http_agent(0, Duration::from_secs(20));
         Self { url, token, agent }
     }
 

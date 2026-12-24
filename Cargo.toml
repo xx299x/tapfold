@@ -1,6 +1,6 @@
 [package]
 name = "tapfold"
-version = "0.1.0-dev.6"
+version = "0.1.0"
 edition = "2024"
 description = "Keyboard layers for app switching, navigation, and window management"
 
@@ -12,6 +12,8 @@ serde_json = "1.0.157"
 anyhow = "1"
 dirs = "6"
 tempfile = "3"
+ring = "0.17"
+semver = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }

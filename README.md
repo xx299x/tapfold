@@ -1,8 +1,17 @@
 # Tapfold
 
+[![构建与发布](https://github.com/xx299x/tapfold/actions/workflows/package.yml/badge.svg?branch=main)](https://github.com/xx299x/tapfold/actions/workflows/package.yml)  [下载最新版本](https://github.com/xx299x/tapfold/releases/latest)
+
 **轻按如常，长按展开。** 按住空格，用 E、S、D、F 移动光标。按住 Caps Lock，通过快捷键管理窗口。
 
-Tapfold 使用 Rust 和 [CPUI](https://github.com/DEEIX-AI/cpui)，内置 [Kanata 1.11.0](https://github.com/jtroo/kanata/releases/tag/v1.11.0)。无需另装 Python、Qt 或 Kanata。当前为开发版，面向 Linux x64 和 Windows x64。
+Tapfold 使用 Rust 和 [CPUI](https://github.com/DEEIX-AI/cpui)，内置 [Kanata 1.11.0](https://github.com/jtroo/kanata/releases/tag/v1.11.0)。无需另装 Python、Qt 或 Kanata。支持以下两种桌面平台。
+
+| 系统 | 安装 |
+| --- | --- |
+| Windows x64 | 下载 [Tapfold-windows-x64-setup.exe](https://github.com/xx299x/tapfold/releases/latest/download/Tapfold-windows-x64-setup.exe)，以当前用户安装。 |
+| Ubuntu 24.04 或更新版本、兼容 Debian 的 Linux x64 桌面（glibc ≥ 2.39） | 下载 [Tapfold-linux-amd64.deb](https://github.com/xx299x/tapfold/releases/latest/download/Tapfold-linux-amd64.deb)，在下载目录执行 `sudo apt install ./Tapfold-linux-amd64.deb`。 |
+
+发布页提供 SHA256SUMS 和签名更新清单。Windows 安装程序没有 Authenticode 签名，系统可能显示未知发布者。请从本仓库的 Releases 下载。
 
 ![首次设置](docs/welcome.png)
 
@@ -91,6 +100,22 @@ tapfold layer remove menu+ctrl
 配置文件可用 `-` 从标准输入读取。修改整个方案时从刚导出的文件开始，保留未修改字段。`config restore` 可恢复上次替换前的方案。CLI 改动生效时，运行中的编辑器会载入更新并暂停映射，检查后可重新启用。已有草稿会保留，撤销修改后可载入磁盘版本。
 
 同步从系统钥匙串或 `TAPFOLD_GIST_TOKEN` 获取令牌。用 `tapfold sync status` 在本机查看关联信息。使用 `tapfold sync push` 上传，`tapfold sync pull` 预览，核对后用 `tapfold sync pull --apply` 替换。没有本机关联时自动查找账号的 Tapfold Gist，允许手动传入 ID。`tapfold sync push --new` 明确要求另建一份。账号信息、设备选择和命令正文不会上传。
+
+## 软件更新
+
+在「设置 → 软件更新」手动检查，或打开「自动检查并下载」并保存。默认关闭，只影响这台电脑。开启后，应用在启动时和运行期间每 24 小时检查 GitHub Releases。此请求不携带 Gist 令牌、用户配置或设备标识。发现新版后下载到本机缓存，通过验证后在托盘和界面提示。
+
+保存草稿后再确认安装。Linux 会请求系统授权，成功后重启 Tapfold。Windows 会退出 Tapfold 并打开安装向导。CLI 安装前请先保存工作并退出旧版，安装后重新打开。
+
+```sh
+tapfold update status
+tapfold update check
+tapfold update auto on
+tapfold update download
+tapfold update install
+```
+
+`status` 只读本机，`check` 联网但不下载安装包，`download` 只缓存已验证的新版，`install` 明确请求安装。用 `tapfold update auto off` 关闭自动检查。更新器只接受比当前版本新的正式版。它用内置 Ed25519 公钥验证清单签名，再检查当前平台安装包的 SHA-256，安装前再次检查。
 
 ## 启动与托盘
 
@@ -193,6 +218,10 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Linux 运行 [packaging/linux-deb.sh](packaging/linux-deb.sh) 构建 DEB，最低 glibc 版本取决于构建环境及内置 Kanata。Windows 完成 Release 构建后用 Inno Setup 6 编译 [packaging/windows.iss](packaging/windows.iss)。仓库提供[手动打包工作流](.github/workflows/package.yml)，只生成构建产物。
+Linux 运行 [packaging/linux-deb.sh](packaging/linux-deb.sh) 构建 DEB，最低 glibc 版本取决于构建环境及内置 Kanata。Windows 完成 Release 构建后用 Inno Setup 6 编译 [packaging/windows.iss](packaging/windows.iss)。[GitHub Actions 工作流](.github/workflows/package.yml) 在主分支、拉取请求和手动运行时检查敏感信息、格式、Kanata 摘要、Clippy、测试及两端安装结果。普通构建只有读取权限。
+
+发布时同步修改 `Cargo.toml`、`Cargo.lock` 与 `packaging/windows.iss` 版本，然后推送与版本一致的 `vX.Y.Z` 标签。两端构建和检查都完成后，独立发布作业通过 GitHub 的 `release` 环境签署清单，核对公钥并发布安装包和校验文件。环境密钥 `TAPFOLD_RELEASE_KEY` 只用于此作业。不要直接覆盖密钥，轮换前需要先向旧客户端分发可信的新公钥。
+
+Rust 依赖的许可和声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。
 
 Kanata 作为独立进程运行，使用未经修改的发行二进制文件。见[版本与校验值](vendor/kanata/manifest.json)、[LGPLv3](vendor/kanata/LICENSE)、[GPLv3](vendor/kanata/GPL-3) 和[对应源码](https://github.com/jtroo/kanata/tree/v1.11.0)。

@@ -34,6 +34,7 @@ struct Status {
     paused: u8,
     setup: bool,
     dirty: bool,
+    update: bool,
 }
 
 impl Status {
@@ -44,6 +45,11 @@ impl Status {
         let mut menu = TrayMenu::new()
             .item(TrayItem::new("open", "打开 Tapfold"))
             .separator();
+        if self.update {
+            menu = menu
+                .item(TrayItem::new("update", "新版已就绪…"))
+                .separator();
+        }
         if self.active != 0 || self.paused != 0 {
             menu = menu.item(
                 TrayItem::new(
@@ -171,6 +177,7 @@ impl Studio {
             paused: self.system.paused,
             setup: self.onboarding.is_some(),
             dirty: self.dirty(),
+            update: self.updates.available(),
         };
         if let Some(tray) = &self.system.tray
             && self.system.last != Some(status)
@@ -268,6 +275,11 @@ impl Studio {
                     app.quit();
                     return;
                 }
+                "update" => {
+                    self.page = 1;
+                    show(app, None);
+                    continue;
+                }
                 "open" => {
                     show(app, None);
                     continue;
@@ -304,7 +316,7 @@ impl Studio {
         self.sync_tray();
         // CPUI draws no frames once the configuration window closes. Poll only running
         // services then so a disconnected device or emergency exit updates the tray.
-        if self.active() != 0 && !app.is_window_visible(Window::MAIN) {
+        if (self.active() != 0 || self.saved.auto_update) && !app.is_window_visible(Window::MAIN) {
             if self.system.timer.is_none() {
                 let wake = app.waker();
                 let (tx, rx) = mpsc::channel();
@@ -334,6 +346,7 @@ mod tests {
             paused: 0,
             setup: false,
             dirty: false,
+            update: false,
         };
         let keyboard = Status {
             active: KEYBOARD,

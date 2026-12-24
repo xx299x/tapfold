@@ -4,6 +4,7 @@ mod controls;
 mod sidebar;
 mod startup;
 mod studio;
+mod update;
 
 mod backend;
 mod cloud;

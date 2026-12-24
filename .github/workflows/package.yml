@@ -84,9 +84,10 @@ jobs:
           packaging/linux-deb.sh
           mkdir dist
           cp target/tapfold_*_amd64.deb dist/Tapfold-linux-amd64.deb
-          sudo dpkg -i dist/*.deb
+          sudo apt-get install -y ./dist/Tapfold-linux-amd64.deb
           tapfold -V
           tapfold config check
+          tapfold update status
       - name: Package and check Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -102,7 +103,9 @@ jobs:
           $install = Start-Process .\dist\Tapfold-windows-x64-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($install.ExitCode) { exit $install.ExitCode }
           $check = Start-Process "$env:LOCALAPPDATA\Programs\Tapfold\tapfold.exe" -ArgumentList 'config','check' -Wait -PassThru
-          exit $check.ExitCode
+          if ($check.ExitCode) { exit $check.ExitCode }
+          $status = Start-Process "$env:LOCALAPPDATA\Programs\Tapfold\tapfold.exe" -ArgumentList 'update','status' -Wait -PassThru
+          exit $status.ExitCode
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: installer-${{ matrix.os }}

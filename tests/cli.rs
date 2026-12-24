@@ -157,6 +157,11 @@ fn startup_preferences_are_local_and_registration_is_reversible() {
     let call = |args: &[&str]| run(dir.path(), args, "", true);
     call(&["bind", "base", "f8", "up"]);
     let before = call(&["config", "get"]);
+    assert_eq!(call(&["update", "status"])["auto"], false);
+    call(&["update", "auto", "on"]);
+    assert_eq!(call(&["update", "status"])["auto"], true);
+    assert_eq!(call(&["config", "get"]), before);
+    call(&["update", "auto", "off"]);
     call(&["startup", "auto", "keyboard", "pad"]);
     call(&["startup", "on"]);
     assert_eq!(

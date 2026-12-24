@@ -40,6 +40,11 @@ const HELP: &str = r#"Tapfold
   tapfold devices                      列出识别到的键盘、鼠标和手柄
   tapfold startup status|on|off        查看或设置登录自启
   tapfold startup auto [keyboard mouse pad]  启动时启用列出的设备，省略全部关闭
+  tapfold update status                查看本机版本与自动更新设置，不联网
+  tapfold update auto on|off           设置自动检查和下载，仅本机生效
+  tapfold update check                 在线检查签名版本
+  tapfold update download              下载并核验新版安装包
+  tapfold update install               校验后启动系统安装流程
   tapfold sync status                  本地同步信息，不联网
   tapfold sync pull [ID] [--apply]     默认只预览，--apply 才会替换
   tapfold sync push [ID|--new]         自动查找账号配置，也可指定 ID 或显式新建
@@ -113,6 +118,14 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
     };
     let mut result = json!({"saved":true});
     match args {
+        ["update", "status"] => {
+            return Ok(json!({"current":crate::update::CURRENT,"auto":s.auto_update}));
+        }
+        ["update", "auto", flag @ ("on" | "off")] => {
+            ensure!(prev.is_some(), "请先完成首次设置");
+            s.auto_update = *flag == "on";
+        }
+        ["update", op @ ("check" | "download" | "install")] => return crate::update::cli(op),
         ["devices"] => {
             #[cfg(target_os = "linux")]
             let keyboards = backend::devices().into_iter().skip(1).collect::<Vec<_>>();

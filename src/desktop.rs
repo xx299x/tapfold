@@ -42,10 +42,12 @@ pub fn run() -> anyhow::Result<()> {
         .nth(1)
         .is_some_and(|s| s == "--autostart");
     let visible = studio.begin(mask, login);
+    // A DEB upgrade replaces the executable while this process is still alive.
+    let executable = std::env::current_exe()?;
     cpui::run(options().visible(visible), studio)?;
     let flags = restart.load(Ordering::Acquire);
     if flags & RESTART != 0 {
-        let mut command = std::process::Command::new(std::env::current_exe()?);
+        let mut command = std::process::Command::new(executable);
         command.env("TAPFOLD_RESTART", (flags & !RESTART).to_string());
         #[cfg(unix)]
         {

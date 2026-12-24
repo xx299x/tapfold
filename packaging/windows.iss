@@ -2,7 +2,7 @@
 AppId=Tapfold
 AppName=Tapfold
 SetupIconFile=tapfold.ico
-AppVersion=0.1.0-dev.6
+AppVersion=0.1.0
 DefaultDirName={localappdata}\Programs\Tapfold
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -20,6 +20,7 @@ Source: "..\vendor\kanata\LICENSE"; DestDir: "{app}\kanata"
 Source: "..\vendor\kanata\GPL-3"; DestDir: "{app}\kanata"
 Source: "..\vendor\kanata\manifest.json"; DestDir: "{app}\kanata"
 Source: "..\README.md"; DestDir: "{app}"
+Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"
 Source: "..\packaging\tapfold.ico"; DestDir: "{app}"
 Source: "..\docs\*.png"; DestDir: "{app}\docs"
 Source: "..\assets\*.png"; DestDir: "{app}\assets"
