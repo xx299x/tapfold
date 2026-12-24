@@ -162,7 +162,9 @@ impl Engine {
             && self
                 .status
                 .axes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .any(|a| a[0].hypot(a[1]) > dead)
         {
             self.consumed.insert(b);
