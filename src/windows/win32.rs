@@ -239,7 +239,7 @@ pub fn icon(path: &str) -> Option<cpui::Bitmap> {
         if lines != h {
             return None;
         }
-        for p in pixels.chunks_exact_mut(4) {
+        for p in pixels.as_chunks_mut::<4>().0 {
             p.swap(0, 2);
         }
         cpui::Bitmap::from_rgba(w as u32, h as u32, pixels)
