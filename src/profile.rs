@@ -159,6 +159,7 @@ impl Profile {
 }
 
 pub const OS: &str = std::env::consts::OS;
+pub const OTHER_OS: &str = if cfg!(windows) { "linux" } else { "windows" };
 pub const DELAYS: [(u16, &str); 4] = [
     (150, "150 ms · 灵敏"),
     (200, "200 ms · 默认"),
@@ -473,6 +474,54 @@ impl Profile {
         }
         Ok(i)
     }
+    // Explicit cross-platform import only. Ordinary sync still requires the host OS.
+    pub fn copy_keyboard(mut self, local: &State) -> Result<Self> {
+        ensure!(self.platform == OTHER_OS, "来源文件的系统标识不匹配");
+        self.platform = OS.to_owned();
+        self.validate()?;
+        self.controls = local.profile.controls.clone();
+        self.windows = local.profile.windows.clone();
+        let mut groups = BTreeMap::new();
+        for i in 0..self.count() {
+            // Existing local app and command slots take priority on retained layers.
+            if let Some(old) = local.profile.find(self.trigger(i)) {
+                for (key, action) in local.profile.map(old) {
+                    if action == "local" || crate::windows::reference(action).is_some() {
+                        self.set(i, key, action);
+                    }
+                }
+            }
+            for (key, action) in self.map(i).clone() {
+                let Some(source) = crate::windows::reference(&action) else {
+                    continue;
+                };
+                if local
+                    .profile
+                    .find(self.trigger(i))
+                    .is_some_and(|old| local.profile.get(old, &key) == action)
+                {
+                    continue;
+                }
+                // Never resolve a foreign ID against a local launch target, even
+                // when the original ID happens to exist in the local catalog.
+                let id = groups.entry(source.to_owned()).or_insert_with(|| {
+                    let mut n = 0;
+                    loop {
+                        let id = crate::windows::copy_id(source, n);
+                        if !local.favorites.contains_key(&id) && !self.windows.contains_key(&id) {
+                            self.windows.insert(id.clone(), String::new());
+                            break id;
+                        }
+                        n += 1;
+                    }
+                });
+                self.set(i, &key, &format!("window:{id}"));
+            }
+        }
+        self.validate().context("复制后与本机保留的键位冲突")?;
+        Ok(self)
+    }
+
     pub fn validate(&self) -> Result<()> {
         self.controls.validate()?;
         self.check_windows()?;
@@ -548,6 +597,7 @@ pub fn output(action: &str) -> Result<String> {
                 "shift" => "lsft",
                 "alt" => "lalt",
                 "win" | "super" | "meta" => "lmet",
+                "grave" => "grv",
                 "space" => "spc",
                 "enter" | "return" => "ret",
                 "insert" => "ins",
@@ -618,6 +668,14 @@ pub fn label(action: &str) -> &str {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct State {
     #[serde(default)]
+    pub pending_apps: BTreeMap<String, crate::catalog::Entry>,
+    #[serde(default)]
+    pub synced_apps: Option<crate::catalog::Catalog>,
+    #[serde(default)]
+    pub backup_favorites: Option<BTreeMap<String, crate::windows::Favorite>>,
+    #[serde(default)]
+    pub backup_pending: BTreeMap<String, crate::catalog::Entry>,
+    #[serde(default)]
     pub favorites: BTreeMap<String, crate::windows::Favorite>,
     #[serde(default)]
     pub commands: BTreeMap<String, Local>,
@@ -642,6 +700,10 @@ impl Default for State {
     fn default() -> Self {
         Self {
             favorites: Default::default(),
+            pending_apps: Default::default(),
+            synced_apps: None,
+            backup_favorites: None,
+            backup_pending: Default::default(),
             profile: Profile::preset(true),
             commands: Default::default(),
             backup_commands: Default::default(),
@@ -723,7 +785,15 @@ impl State {
             })
         });
     }
-    pub fn replace(&mut self, mut p: Profile, restore: bool) {
+    pub fn replace(&mut self, p: Profile, restore: bool) {
+        self.replace_with_apps(p, restore, None);
+    }
+    pub fn replace_with_apps(
+        &mut self,
+        mut p: Profile,
+        restore: bool,
+        apps: Option<&crate::catalog::Catalog>,
+    ) {
         // An older Gist only marked app actions as "local". Keep an existing
         // target at the same slot instead of turning it into an empty script.
         if !restore && p.windows.is_empty() {
@@ -741,7 +811,21 @@ impl State {
                 }
             }
         }
-        if self.profile != p || restore {
+        let before = self.favorites.clone();
+        let pending = self.pending_apps.clone();
+        if restore && let Some(old) = self.backup_favorites.take() {
+            self.favorites = old;
+            self.pending_apps = std::mem::take(&mut self.backup_pending);
+        }
+        if let Some(apps) = apps {
+            // The profile is authoritative for membership, even if an older
+            // client has removed an item without updating the catalog.
+            apps.import(self, &p);
+        }
+        if self.profile != p || restore || before != self.favorites || pending != self.pending_apps
+        {
+            self.backup_favorites = Some(before);
+            self.backup_pending = pending;
             self.backup = Some(std::mem::replace(&mut self.profile, p));
             let old = self.commands.clone();
             if restore {

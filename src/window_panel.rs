@@ -58,6 +58,9 @@ impl Panel {
             .iter()
             .find(|w| w.id == id)
             .ok_or_else(|| anyhow::anyhow!("窗口已关闭，请刷新列表"))?;
+        if s.link_pending(i, key, &w.target()) {
+            return Ok(());
+        }
         let id = s.collect(w, true)?;
         s.bind(i, key, &format!("window:{id}"), None);
         Ok(())
@@ -125,7 +128,7 @@ impl Form {
             .and_then(|id| s.profile.windows.get(id))
             .is_some_and(|n| !n.is_empty());
         let name = if let Some(id) = &id
-            && (share || target.is_some())
+            && (share || target.is_some() || s.pending_apps.contains_key(id))
         {
             s.favorite_name(id).into()
         } else {
@@ -159,6 +162,7 @@ impl Form {
                 if !self.exact {
                     target.window.clear();
                 }
+                next.pending_apps.remove(&id);
                 next.favorites.insert(
                     id.clone(),
                     Favorite {
@@ -356,9 +360,9 @@ impl Studio {
                 if f.source.is_some() || existing.is_some_and(|x| !x.target.window.is_empty()) {
                     ui.checkbox(&mut f.exact, "优先唤起这个窗口，关闭后切换到同一应用");
                 }
-                ui.checkbox(&mut f.share, "上传配置时包含这个收藏的名称")
+                ui.checkbox(&mut f.share, "仅上传方案时也包含这个收藏的名称")
                     .tooltip("换电脑后，请在「窗口管理」中关联本机应用");
-                ui.text("在「账号同步」中手动上传到 GitHub Gist。窗口标题和程序路径不会上传。")
+                ui.text("「上传方案和收藏」包含全部名称和应用路径。Windows 和 Linux 收藏分开。")
                     .text_sm()
                     .muted()
                     .w_fill();

@@ -1,3 +1,4 @@
+use crate::catalog::Catalog;
 use crate::profile::{OS, Profile, State};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -7,15 +8,46 @@ pub fn filename() -> String {
     format!("tapfold-{OS}.json")
 }
 
+pub fn apps_filename() -> String {
+    format!("tapfold-{OS}-apps.json")
+}
+
+#[derive(Clone)]
+pub struct Source {
+    pub profile: Option<Profile>,
+    pub apps: Option<Catalog>,
+    pub copying: bool,
+}
+impl Source {
+    pub fn apply(self, state: &mut State, id: String, profile: Profile) {
+        state.replace_with_apps(profile, false, self.apps.as_ref());
+        if !self.copying || state.gist != id {
+            state.synced_apps = self.apps;
+        }
+        state.gist = id;
+        state.synced = self.profile;
+    }
+}
+impl State {
+    pub fn uploaded(&mut self, id: String, profile: Profile, apps: Option<Catalog>) {
+        if id != self.gist || apps.is_some() {
+            self.synced_apps = apps;
+        }
+        self.gist = id;
+        self.synced = Some(profile);
+    }
+}
+
 pub enum Job {
-    Upload,
-    Create,
+    Upload(bool),
+    Create(bool),
     Download,
+    CopyKeys,
     Forget,
 }
 pub enum Reply {
-    Uploaded(String, Profile),
-    Downloaded(String, Profile, Option<Box<Profile>>),
+    Uploaded(String, Profile, Option<Catalog>),
+    Downloaded(String, Profile, Box<Source>),
     Forgotten,
 }
 
@@ -101,7 +133,7 @@ impl<'a> Api<'a> {
     fn discover(&self) -> Result<Option<String>> {
         let mut found = std::collections::BTreeSet::new();
         for page in 1..=100 {
-            let (list, _) = self.request(&format!("?per_page=100&page={page}"), None, None)?;
+            let list = self.request(&format!("?per_page=100&page={page}"), None)?;
             let list = list.as_array().context("无法读取账号的 Gist 列表")?;
             for gist in list {
                 if gist["public"] != false {
@@ -129,12 +161,7 @@ impl<'a> Api<'a> {
         bail!("Gist 太多，查找未完成。请手动指定 ID")
     }
 
-    fn request(
-        &self,
-        id: &str,
-        body: Option<Value>,
-        etag: Option<&str>,
-    ) -> Result<(Value, Option<String>)> {
+    fn request(&self, id: &str, body: Option<Value>) -> Result<Value> {
         let url = if id.is_empty() {
             self.url.to_owned()
         } else if id.starts_with('?') {
@@ -150,13 +177,11 @@ impl<'a> Api<'a> {
                 .post(&url)
                 .header("Authorization", &auth)
                 .send_json(value),
-            Some(value) => {
-                let mut req = self.agent.patch(&url).header("Authorization", &auth);
-                if let Some(tag) = etag {
-                    req = req.header("If-Match", tag);
-                }
-                req.send_json(value)
-            }
+            Some(value) => self
+                .agent
+                .patch(&url)
+                .header("Authorization", &auth)
+                .send_json(value),
         };
         let mut response = result
             .map_err(|_| anyhow::anyhow!("无法连接 GitHub，请检查网络或代理后确认远端状态"))?;
@@ -167,11 +192,6 @@ impl<'a> Api<'a> {
             409 | 412 => bail!("云端刚刚发生变化，请先下载核对"),
             n => bail!("GitHub 请求失败（HTTP {n}）"),
         }
-        let tag = response
-            .headers()
-            .get("etag")
-            .and_then(|s| s.to_str().ok())
-            .map(str::to_owned);
         let doc: Value = response
             .body_mut()
             .with_config()
@@ -179,71 +199,111 @@ impl<'a> Api<'a> {
             .read_json()
             .context("无法读取 Gist 响应")?;
         if id.starts_with('?') {
-            return Ok((doc, tag));
+            return Ok(doc);
         }
         ensure!(doc["public"] == false, "只支持非公开 Gist，请确认分享设置");
         ensure!(doc["files"].is_object(), "Gist 文件列表缺失");
-        Ok((doc, tag))
+        Ok(doc)
     }
 
     fn sync(&self, job: Job, state: &State, id: &str) -> Result<Reply> {
         let discovered;
-        let id = if id.is_empty() && !matches!(job, Job::Create) {
+        let id = if id.is_empty() && !matches!(job, Job::Create(_)) {
             discovered = self.discover()?;
             discovered.as_deref().unwrap_or_default()
         } else {
             id
         };
         let name = filename();
-        let mut etag = None;
+        let apps_name = apps_filename();
+        let apps =
+            matches!(job, Job::Upload(true) | Job::Create(true)).then(|| Catalog::export(state));
+        if let Some(a) = &apps {
+            a.validate()?;
+        }
+        let mut checked_files = None;
         let is_new = id.is_empty();
         if !is_new {
             validate_id(id)?;
-            let (doc, tag) = self.request(id, None, None)?;
+            let doc = self.request(id, None)?;
             ensure!(doc["id"] == id, "返回的 Gist ID 不匹配");
-            etag = tag;
+
             let file = &doc["files"][&name];
-            if matches!(job, Job::Download) {
-                let source = if file.is_null() {
-                    None
-                } else {
+            let read_apps = || -> Result<Option<Catalog>> {
+                let f = &doc["files"][&apps_name];
+                if f.is_null() {
+                    return Ok(None);
+                }
+                ensure!(f["truncated"] != true, "收藏清单过大，已拒绝读取");
+                let apps: Catalog =
+                    serde_json::from_str(f["content"].as_str().context("收藏清单缺失")?)
+                        .context("收藏清单格式错误")?;
+                apps.validate()?;
+                Ok(Some(apps))
+            };
+            if matches!(job, Job::Download | Job::CopyKeys) {
+                let read = |file: &Value| -> Result<Profile> {
                     ensure!(file["truncated"] != true, "云端配置过大，已拒绝读取");
-                    let raw: Profile =
-                        serde_json::from_str(file["content"].as_str().context("云端文件缺失")?)?;
-                    raw.validate()?;
-                    Some(Box::new(raw))
+                    Ok(serde_json::from_str(
+                        file["content"].as_str().context("云端文件缺失")?,
+                    )?)
                 };
-                let mut merged = source.as_deref().unwrap_or(&state.profile).clone();
-                // Only explicitly shared names cross OS boundaries. Never parse
-                // the other OS's keyboard layout or accept launch targets.
-                let other = if OS == "linux" {
-                    "tapfold-windows.json"
-                } else {
-                    "tapfold-linux.json"
-                };
-                let sibling = &doc["files"][other];
-                let mut imported = false;
-                if sibling["truncated"] != true
-                    && let Some(content) = sibling["content"].as_str()
-                    && let Ok(value) = serde_json::from_str::<Value>(content)
-                    && let Some(windows) = value["windows"].as_object()
-                {
-                    for (key, v) in windows {
-                        if let Some(display) = v.as_str().filter(|s| !s.is_empty())
-                            && let std::collections::btree_map::Entry::Vacant(entry) =
-                                merged.windows.entry(key.clone())
-                        {
-                            entry.insert(display.to_owned());
-                            imported = true;
-                        }
-                    }
+                if matches!(job, Job::CopyKeys) {
+                    let other = format!("tapfold-{}.json", crate::profile::OTHER_OS);
+                    let sibling = &doc["files"][&other];
+                    ensure!(
+                        !sibling.is_null(),
+                        "没有找到 {other}，请先在来源系统上传方案"
+                    );
+                    let copy = read(sibling)?.copy_keyboard(state)?;
+                    // Reading a sibling file never acknowledges unseen changes in
+                    // the destination file. A subsequent upload still checks it.
+                    let baseline = if file.is_null() {
+                        None
+                    } else if id == state.gist && state.synced.is_some() {
+                        state.synced.clone()
+                    } else {
+                        let current = read(file)?;
+                        current.validate()?;
+                        (current == state.profile).then_some(current)
+                    };
+                    return Ok(Reply::Downloaded(
+                        id.into(),
+                        copy,
+                        Box::new(Source {
+                            profile: baseline,
+                            apps: None,
+                            copying: true,
+                        }),
+                    ));
                 }
                 ensure!(
-                    source.is_some() || imported,
-                    "云端没有本系统方案或可导入的收藏"
+                    !file.is_null(),
+                    "没有本系统方案。可选择从另一个系统复制键位"
                 );
-                merged.validate()?;
-                return Ok(Reply::Downloaded(id.into(), merged, source));
+                let profile = read(file)?;
+                profile.validate()?;
+                return Ok(Reply::Downloaded(
+                    id.into(),
+                    profile.clone(),
+                    Box::new(Source {
+                        profile: Some(profile),
+                        apps: read_apps()?,
+                        copying: false,
+                    }),
+                ));
+            }
+            checked_files = Some(doc["files"].clone());
+            let mut same_apps = true;
+            if apps.is_some() {
+                let remote_apps = read_apps()?;
+                same_apps = apps == remote_apps;
+                ensure!(
+                    same_apps
+                        || (remote_apps.is_none() && id != state.gist)
+                        || (state.gist == id && state.synced_apps == remote_apps),
+                    "云端收藏已变化，请先下载核对应用和路径"
+                );
             }
             if !file.is_null() {
                 ensure!(file["truncated"] != true, "云端配置过大，已拒绝读取");
@@ -251,11 +311,12 @@ impl<'a> Api<'a> {
                     serde_json::from_str(file["content"].as_str().context("云端文件缺失")?)
                         .context("云端配置格式错误")?;
                 remote.validate()?;
-                if remote == state.profile {
-                    return Ok(Reply::Uploaded(id.into(), remote));
+                if remote == state.profile && same_apps {
+                    return Ok(Reply::Uploaded(id.into(), remote, apps));
                 }
                 ensure!(
-                    id == state.gist && state.synced.as_ref() == Some(&remote),
+                    remote == state.profile
+                        || (id == state.gist && state.synced.as_ref() == Some(&remote)),
                     "云端有不同的配置，已停止上传。请先下载核对，检查差异后再决定是否替换本机方案"
                 );
             } else {
@@ -266,17 +327,31 @@ impl<'a> Api<'a> {
             }
         }
         ensure!(
-            matches!(job, Job::Upload | Job::Create),
+            matches!(job, Job::Upload(_) | Job::Create(_)),
             "账号中没有 {name}，请先在使用此系统的电脑上上传方案"
         );
         state.profile.validate()?;
         let text = serde_json::to_string_pretty(&state.profile)?;
         let mut body = json!({"files":{(name.clone()):{"content":text}}});
+        if let Some(apps) = &apps {
+            body["files"][&apps_name] = json!({"content":serde_json::to_string_pretty(apps)?});
+        }
         if is_new {
             body["public"] = json!(false);
             body["description"] = json!("Tapfold profiles");
         }
-        let (doc, _) = self.request(id, Some(body), etag.as_deref())?;
+        // GitHub rejects conditional PATCH on Gists. Check the affected files
+        // again immediately before writing and only patch those files.
+        if let Some(checked) = checked_files {
+            let current = self.request(id, None)?;
+            ensure!(
+                current["id"] == id
+                    && current["files"][&name] == checked[&name]
+                    && (apps.is_none() || current["files"][&apps_name] == checked[&apps_name]),
+                "云端刚刚发生变化，请先下载核对"
+            );
+        }
+        let doc = self.request(id, Some(body))?;
         let saved = doc["id"].as_str().context("GitHub 未返回 Gist ID")?;
         validate_id(saved)?;
         ensure!(is_new || saved == id, "同步结果的 Gist ID 不匹配");
@@ -284,7 +359,17 @@ impl<'a> Api<'a> {
             doc["files"][&name]["content"] == text,
             "GitHub 返回的配置内容有差异，请重新下载确认"
         );
-        Ok(Reply::Uploaded(saved.to_owned(), state.profile.clone()))
+        if let Some(a) = &apps {
+            ensure!(
+                doc["files"][&apps_name]["content"] == serde_json::to_string_pretty(a)?,
+                "上传后收藏清单有差异，请重新下载核对"
+            );
+        }
+        Ok(Reply::Uploaded(
+            saved.to_owned(),
+            state.profile.clone(),
+            apps,
+        ))
     }
 }
 
@@ -348,7 +433,9 @@ mod tests {
         };
         let (url, t) = server(vec![json!([]), doc(&state.profile), doc(&state.profile)]);
         let api = Api::new(&url, "mock");
-        assert!(matches!(api.sync(Job::Upload,&state,"")?,Reply::Uploaded(id,_) if id==ID));
+        assert!(
+            matches!(api.sync(Job::Upload(false),&state,"")?,Reply::Uploaded(id,_,_) if id==ID)
+        );
         assert!(
             matches!(api.sync(Job::Download,&state,ID)?,Reply::Downloaded(_,p,_) if p==state.profile)
         );
@@ -374,23 +461,24 @@ mod tests {
         let foreign = json!({"public":false,"id":ID,"files":{(other):{"content":"other system"}}});
         let (url, t) = server(vec![
             json!([foreign]),
+            foreign.clone(),
             foreign,
             doc(&state.profile),
             json!([doc(&state.profile)]),
             doc(&state.profile),
         ]);
         let api = Api::new(&url, "mock");
-        api.sync(Job::Upload, &state, "")?;
+        api.sync(Job::Upload(false), &state, "")?;
         assert!(matches!(api.sync(Job::Download,&state,"")?,Reply::Downloaded(id,_,_) if id==ID));
         let requests = t.join().unwrap();
-        assert!(requests[2].0.starts_with("patch /gists/"));
-        assert!(requests[2].1["files"][other].is_null());
+        assert!(requests[3].0.starts_with("patch /gists/"));
+        assert!(requests[3].1["files"][other].is_null());
         assert!(!requests.iter().any(|r| r.0.starts_with("post ")));
         Ok(())
     }
 
     #[test]
-    fn shared_names_cross_platform_without_copying_keys_or_launch_targets() -> Result<()> {
+    fn normal_download_never_merges_the_other_application_catalog() -> Result<()> {
         let other = if OS == "linux" {
             "tapfold-windows.json"
         } else {
@@ -406,10 +494,9 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!(profile.windows.len(), 1);
-        assert_eq!(profile.windows[&favorite_id], "Notes");
+        assert!(profile.windows.is_empty());
         assert_eq!(profile.space, State::default().profile.space);
-        assert!(baseline.unwrap().windows.is_empty());
+        assert!(baseline.profile.unwrap().windows.is_empty());
         assert!(!serde_json::to_string(&profile)?.contains("private"));
         worker.join().unwrap();
         Ok(())
@@ -422,7 +509,7 @@ mod tests {
         let (url, t) = server(vec![json!(page), json!([second])]);
         assert!(
             Api::new(&url, "mock")
-                .sync(Job::Upload, &State::default(), "")
+                .sync(Job::Upload(false), &State::default(), "")
                 .is_err()
         );
         assert!(t.join().unwrap()[1].0.contains("page=2 "));
@@ -436,13 +523,14 @@ mod tests {
             synced: Some(old.clone()),
             ..State::default()
         };
-        let (url, t) = server(vec![doc(&old), doc(&state.profile)]);
-        Api::new(&url, "mock").sync(Job::Upload, &state, ID)?;
+        let (url, t) = server(vec![doc(&old), doc(&old), doc(&state.profile)]);
+        Api::new(&url, "mock").sync(Job::Upload(false), &state, ID)?;
         let seen = t.join().unwrap();
-        assert!(seen[1].0.starts_with("patch /gists/"));
-        assert!(seen[1].0.contains("if-match: \"rev1\""));
-        assert_eq!(seen[1].1["files"].as_object().unwrap().len(), 1);
-        assert!(seen[1].1["files"][filename()].is_object());
+        assert!(seen[1].0.starts_with("get /gists/"));
+        assert!(seen[2].0.starts_with("patch /gists/"));
+        assert!(!seen[2].0.contains("if-match:"));
+        assert_eq!(seen[2].1["files"].as_object().unwrap().len(), 1);
+        assert!(seen[2].1["files"][filename()].is_object());
         Ok(())
     }
 
@@ -456,7 +544,7 @@ mod tests {
         let (url, t) = server(vec![doc(&old), public, doc(&unsafe_p)]);
         let api = Api::new(&url, "mock");
         let state = State::default();
-        assert!(api.sync(Job::Upload, &state, ID).is_err());
+        assert!(api.sync(Job::Upload(false), &state, ID).is_err());
         assert!(api.sync(Job::Download, &state, ID).is_err());
         assert!(api.sync(Job::Download, &state, ID).is_err());
         assert!(
@@ -465,5 +553,149 @@ mod tests {
                 .iter()
                 .all(|(headers, _)| headers.starts_with("get "))
         );
+    }
+
+    #[test]
+    fn favorites_without_keys_round_trip_and_only_share_application_data() -> Result<()> {
+        let mut state = State::default();
+        let key = "b".repeat(32);
+        let desktop = if cfg!(windows) {
+            std::env::current_exe()?
+                .display()
+                .to_string()
+                .trim_start_matches(r"\\?\")
+                .to_owned()
+        } else {
+            String::new()
+        };
+        let class = if cfg!(windows) { "" } else { "Example" }.to_owned();
+        state.profile.windows.insert(key.clone(), String::new());
+        state.favorites.insert(
+            key.clone(),
+            crate::windows::Favorite {
+                name: "Notes".into(),
+                target: crate::applications::Target {
+                    desktop,
+                    class,
+                    title: "PRIVATE-TITLE".into(),
+                    command: "PRIVATE-COMMAND".into(),
+                    ..Default::default()
+                },
+            },
+        );
+        let old = doc(&state.profile);
+        let apps = Catalog::export(&state);
+        let mut data = old.clone();
+        data["files"][apps_filename()] = json!({"content":serde_json::to_string_pretty(&apps)?});
+        let (url, t) = server(vec![old.clone(), old, data.clone(), data.clone(), data]);
+        let api = Api::new(&url, "mock");
+        api.sync(Job::Upload(true), &state, ID)?;
+        let mut fresh = State::default();
+        let Reply::Downloaded(id, p, source) = api.sync(Job::Download, &fresh, ID)? else {
+            panic!()
+        };
+        source.apply(&mut fresh, id, p);
+        assert!(fresh.matches_sync());
+        assert_eq!(fresh.favorite_name(&key), "Notes");
+        assert_eq!(
+            fresh.favorites[&key].target.desktop,
+            state.favorites[&key].target.desktop
+        );
+        assert!(fresh.favorites[&key].target.command.is_empty());
+        assert!(fresh.favorites[&key].target.title.is_empty());
+        state.rename_favorite(&key, "Unseen edit", false)?;
+        assert!(api.sync(Job::Upload(true), &state, ID).is_err());
+        let seen = t.join().unwrap();
+        assert!(!seen[2].1.to_string().contains("PRIVATE"));
+        assert_eq!(seen[2].1["files"].as_object().unwrap().len(), 2);
+        assert!(seen[4].0.starts_with("get "));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_catalog_and_last_minute_edits_do_not_write() -> Result<()> {
+        let state = State::default();
+        let mut data = doc(&state.profile);
+        let mut apps = json!(Catalog::export(&state));
+        apps["platform"] = json!(crate::profile::OTHER_OS);
+        data["files"][apps_filename()] = json!({"content":apps.to_string()});
+        let mut injected = data.clone();
+        apps["platform"] = json!(OS);
+        apps["entries"]["a".repeat(32)] = json!({"name":"Notes","desktop":"Notes.desktop","class":"","mode":"focus","command":"ignored"});
+        injected["files"][apps_filename()] = json!({"content":apps.to_string()});
+        let (url, t) = server(vec![
+            data,
+            injected,
+            doc(&state.profile),
+            doc(&Profile::preset(false)),
+        ]);
+        let api = Api::new(&url, "mock");
+        assert!(api.sync(Job::Download, &state, ID).is_err());
+        assert!(api.sync(Job::Download, &state, ID).is_err());
+        assert!(api.sync(Job::Upload(true), &state, ID).is_err());
+        assert!(t.join().unwrap().iter().all(|r| r.0.starts_with("get ")));
+        Ok(())
+    }
+
+    #[test]
+    fn cross_system_copy_rekeys_app_slots_and_keeps_local_devices() -> Result<()> {
+        let mut local = State::default();
+        let key = "a".repeat(32);
+        let action = format!("window:{key}");
+        local.profile.windows.insert(key.clone(), "Local".into());
+        local.bind(0, "2", &action, None);
+        local.bind(0, "3", "", Some("private command"));
+        let mut foreign = Profile::preset(false);
+        foreign.windows.insert(key.clone(), "Other".into());
+        foreign.windows.insert("b".repeat(32), "Unbound".into());
+        foreign.controls.speed += 1;
+        foreign.set(0, "1", &action);
+        foreign.set(0, "4", &action);
+        foreign.set(0, "2", "ret");
+        foreign.set(0, "3", "del");
+        foreign.set(0, "5", "shortcut:Ctrl+P");
+        let mut foreign = json!(foreign);
+        foreign["platform"] = json!(crate::profile::OTHER_OS);
+        let mut data = doc(&Profile::preset(false));
+        data["files"][format!("tapfold-{}.json", crate::profile::OTHER_OS)] =
+            json!({"content":serde_json::to_string(&foreign)?});
+        let (url, t) = server(vec![data]);
+        let Reply::Downloaded(id, p, source) =
+            Api::new(&url, "mock").sync(Job::CopyKeys, &local, ID)?
+        else {
+            panic!()
+        };
+        assert!(source.profile.is_none());
+        assert!(source.apps.is_none());
+        assert!(p.controls == local.profile.controls);
+        assert_eq!(p.get(0, "1"), p.get(0, "4"));
+        assert_ne!(p.get(0, "1"), action);
+        assert_eq!(p.get(0, "2"), action);
+        assert_eq!(p.get(0, "3"), "local");
+        assert_eq!(p.get(0, "5"), "shortcut:Ctrl+P");
+        assert_eq!(p.windows.len(), 2);
+        assert_eq!(p.windows[&key], "Local");
+        assert!(!serde_json::to_string(&p)?.contains("Other"));
+        source.apply(&mut local, id, p);
+        assert_eq!(local.commands.len(), 1);
+        assert!(
+            local.link_pending(
+                0,
+                "1",
+                &crate::applications::Target {
+                    desktop: if cfg!(windows) {
+                        r"C:\Test.exe"
+                    } else {
+                        "Test.desktop"
+                    }
+                    .into(),
+                    ..Default::default()
+                }
+            )
+        );
+        assert_eq!(local.action_name(local.profile.get(0, "4")), "Test");
+        local.validate()?;
+        t.join().unwrap();
+        Ok(())
     }
 }

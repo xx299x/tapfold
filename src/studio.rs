@@ -22,16 +22,26 @@ use std::{
 };
 
 const SYSTEM: &str = if cfg!(windows) { "Windows" } else { "Linux" };
+const OTHER_SYSTEM: &str = if cfg!(windows) { "Linux" } else { "Windows" };
 const TABS: &[(usize, &str)] = &[(0, "键盘"), (3, "鼠标"), (4, "手柄"), (5, "窗口管理")];
 
 #[derive(Default)]
 struct SyncPanel {
+    copying: bool,
+    keys_only: bool,
     advanced: bool,
     id: String,
     token: String,
     remember: bool,
     task: Option<JoinHandle<Result<(Reply, bool)>>>,
-    pending: Option<(String, Profile, Option<Box<Profile>>)>,
+    pending: Option<Preview>,
+}
+
+#[derive(Clone)]
+struct Preview {
+    id: String,
+    source: Box<cloud::Source>,
+    state: State,
 }
 
 pub struct Studio {
@@ -49,7 +59,7 @@ pub struct Studio {
     edit: editor::Editor,
     windows: window_panel::Panel,
     capture: Option<crate::capture::Capture>,
-    output_panel: Option<usize>,
+    output_panel: Option<editor::Output>,
     layer: usize,
     selected: usize,
     #[cfg(target_os = "linux")]
@@ -184,6 +194,7 @@ impl Studio {
             || self.draft.auto_update != self.saved.auto_update
             || self.draft.auto_enable != self.saved.auto_enable
             || self.draft.favorites != self.saved.favorites
+            || self.draft.pending_apps != self.saved.pending_apps
             || self.draft.commands != self.saved.commands
             || self.draft.profile != self.saved.profile
             || self.draft.device != self.saved.device
@@ -206,6 +217,7 @@ impl Studio {
     fn commit(&mut self, next: State) -> Result<()> {
         next.save(&self.root, self.onboarding.is_none().then_some(&self.saved))?;
         self.draft = next.clone();
+        self.sync.pending = None;
         self.saved = next;
         Ok(())
     }
@@ -343,24 +355,33 @@ impl Studio {
                     Ok((reply, warning)) => {
                         self.sync.token.clear();
                         match reply {
-                            Reply::Uploaded(id, profile) => {
+                            Reply::Uploaded(id, profile, apps) => {
                                 self.sync.id = id.clone();
                                 let mut next = self.saved.clone();
-                                next.gist = id;
-                                next.synced = Some(profile);
+                                next.uploaded(id, profile, apps);
                                 let result = next
                                     .save(&self.root, Some(&self.saved))
                                     .context("已上传，但本机未保存同步信息，请复制 Gist ID");
                                 if result.is_ok() {
                                     self.draft.gist = next.gist.clone();
                                     self.draft.synced = next.synced.clone();
+                                    self.draft.synced_apps = next.synced_apps.clone();
                                     self.saved = next;
                                 }
                                 self.report(result, "已同步到 GitHub，其他电脑可用同一账号下载");
                             }
                             Reply::Downloaded(id, p, source) => {
-                                self.sync.pending = Some((id, p, source));
-                                self.notice("已下载，请核对后再替换本地方案");
+                                let mut state = self.saved.clone();
+                                if let Some(apps) = &source.apps {
+                                    apps.import(&mut state, &p);
+                                }
+                                state.profile = p;
+                                self.sync.pending = Some(Preview { id, source, state });
+                                self.notice(if self.sync.copying {
+                                    "已生成本机副本，请核对差异。确认后仅修改这台电脑。"
+                                } else {
+                                    "已下载，请核对后再替换本地方案"
+                                });
                             }
                             Reply::Forgotten => self.notice("已清除本机保存的令牌"),
                         }
@@ -926,6 +947,7 @@ impl Studio {
     }
 
     fn submit(&mut self, ui: &mut Ui<'_>, job: Job) {
+        self.sync.copying = matches!(job, Job::CopyKeys);
         let saved = self.saved.clone();
         let id = self.sync.id.clone();
         let token = if matches!(job, Job::Forget) {
@@ -943,15 +965,14 @@ impl Studio {
         ui.request_repaint();
     }
 
-    fn replace(&mut self, p: Profile, from: Option<(String, Option<Box<Profile>>)>) -> Result<()> {
+    fn replace(&mut self, p: Profile, from: Option<(String, Box<cloud::Source>)>) -> Result<()> {
         ensure!(!self.dirty(), "请先保存或撤销本地修改");
-        let restore = from.is_none();
         let mut next = self.saved.clone();
         if let Some((id, baseline)) = from {
-            next.gist = id;
-            next.synced = baseline.map(|p| *p);
+            baseline.apply(&mut next, id, p);
+        } else {
+            next.replace(p, true);
         }
-        next.replace(p, restore);
         backend::check(&self.root, &next)?;
         self.layer = 0;
         self.edit = Default::default();
@@ -971,7 +992,7 @@ impl Studio {
             ui.title("账号同步");
             ui.badge(SYSTEM);
             ui.spacer();
-            ui.text(if self.saved.synced.as_ref() == Some(&self.saved.profile) {
+            ui.text(if self.saved.matches_sync() {
                 "与上次同步一致"
             } else if self.saved.gist.is_empty() {
                 "尚未关联"
@@ -980,38 +1001,119 @@ impl Studio {
             })
             .muted();
         });
-        ui.card().w_fill().p(20).gap(14).children(|ui|{
-            ui.row().w_fill().gap(12).items_center().children(|ui|{
+        ui.card().w_fill().p(20).gap(14).children(|ui| {
+            ui.row().w_fill().gap(12).items_center().children(|ui| {
                 ui.icon(IconName::Cloud).size(21);
                 ui.heading("GitHub Gist");
                 ui.spacer();
-                if ui.button(if self.sync.advanced{"收起高级设置"}else{"高级设置"}).ghost().disabled(busy).clicked(){self.sync.advanced = !self.sync.advanced;}
+                if ui
+                    .button(if self.sync.advanced {
+                        "收起高级设置"
+                    } else {
+                        "高级设置"
+                    })
+                    .ghost()
+                    .disabled(busy)
+                    .clicked()
+                {
+                    self.sync.advanced = !self.sync.advanced;
+                }
             });
-            ui.text("同一 GitHub 账号共用一份非公开 Gist。Windows 和 Linux 分开保存，同系统的电脑共享方案。").w_fill();
-            ui.text_input(&mut self.sync.token).password().w_fill().placeholder("GitHub 令牌，需 Gists 权限。留空使用本机钥匙串").disabled(busy);
-            ui.row().w_fill().items_center().gap(12).children(|ui|{
-                ui.checkbox(&mut self.sync.remember,"同步成功后将令牌保存到系统钥匙串").disabled(busy);
+            ui.text("一个账号共用一份非公开 Gist。Windows 和 Linux 分别保存键位和应用清单。")
+                .w_fill();
+            ui.text_input(&mut self.sync.token)
+                .password()
+                .w_fill()
+                .placeholder("GitHub 令牌，需 Gists 权限。留空使用本机钥匙串")
+                .disabled(busy);
+            ui.row().w_fill().items_center().gap(12).children(|ui| {
+                ui.checkbox(&mut self.sync.remember, "同步成功后将令牌保存到系统钥匙串")
+                    .disabled(busy);
                 ui.spacer();
-                if ui.button("清除本机令牌").ghost().disabled(busy).clicked(){self.submit(ui, Job::Forget);}
+                if ui.button("清除本机令牌").ghost().disabled(busy).clicked() {
+                    self.submit(ui, Job::Forget);
+                }
             });
-            if self.sync.advanced{
-                ui.row().w_fill().items_center().gap(12).children(|ui|{
+            if self.sync.advanced {
+                ui.row().w_fill().items_center().gap(12).children(|ui| {
                     ui.text("Gist ID");
-                    if ui.text_input(&mut self.sync.id).placeholder("留空自动查找，多份配置时可指定 ID").w_fill().disabled(busy).changed(){
-                        self.sync.pending=None;
+                    if ui
+                        .text_input(&mut self.sync.id)
+                        .placeholder("留空自动查找，多份配置时可指定 ID")
+                        .w_fill()
+                        .disabled(busy)
+                        .changed()
+                    {
+                        self.sync.pending = None;
                     }
-                    if ui.button("复制 ID").outline().disabled(self.sync.id.is_empty()).clicked(){ui.copy_text(&self.sync.id);self.notice("已复制 Gist ID");}
-                    if ui.button("自动查找").ghost().disabled(busy).clicked(){self.sync.id.clear();self.sync.pending=None;}
+                    if ui
+                        .button("复制 ID")
+                        .outline()
+                        .disabled(self.sync.id.is_empty())
+                        .clicked()
+                    {
+                        ui.copy_text(&self.sync.id);
+                        self.notice("已复制 Gist ID");
+                    }
+                    if ui.button("自动查找").ghost().disabled(busy).clicked() {
+                        self.sync.id.clear();
+                        self.sync.pending = None;
+                    }
                 });
             }
             ui.separator();
-            ui.row().w_fill().gap(10).items_center().children(|ui|{
-                if ui.button("下载并预览").primary().disabled(blocked).clicked(){self.submit(ui,Job::Download);}
-                if ui.button("上传本机方案").outline().disabled(blocked).clicked(){self.submit(ui,Job::Upload);}
-                if busy{ui.text("正在连接 GitHub…").muted();}
-                else if blocked{ui.text("请先保存或撤销本地修改").muted();}
+            ui.checkbox(
+                &mut self.sync.keys_only,
+                "仅上传方案和收藏编号，不更新应用路径",
+            )
+            .disabled(busy);
+            ui.text("完整上传包含本系统全部收藏、名称和应用路径。知道 Gist 链接的人也能查看。")
+                .w_fill()
+                .muted()
+                .text_sm();
+            ui.row().w_fill().gap(10).items_center().children(|ui| {
+                if ui
+                    .button("下载并预览")
+                    .primary()
+                    .disabled(blocked)
+                    .clicked()
+                {
+                    self.submit(ui, Job::Download);
+                }
+                if ui
+                    .button(if self.sync.keys_only {
+                        "仅上传方案"
+                    } else {
+                        "上传方案和收藏"
+                    })
+                    .outline()
+                    .disabled(blocked)
+                    .clicked()
+                {
+                    self.submit(ui, Job::Upload(!self.sync.keys_only));
+                }
+                if ui
+                    .button(format_args!("从 {OTHER_SYSTEM} 复制键位"))
+                    .outline()
+                    .disabled(blocked)
+                    .clicked()
+                {
+                    self.submit(ui, Job::CopyKeys);
+                }
+                if busy {
+                    ui.text("正在连接 GitHub…").muted();
+                } else if blocked {
+                    ui.text("请先保存或撤销本地修改").muted();
+                }
             });
-            ui.text(if self.sync.id.trim().is_empty(){"自动查找账号已有方案。首次上传时，若没有匹配项才会新建 Gist。"}else{"使用已关联的 Gist。更换账号可在高级设置中选择自动查找。"}).text_sm().muted().w_fill();
+            ui.text(if self.sync.id.trim().is_empty() {
+                "自动查找账号已有方案。首次上传时，若没有匹配项才会新建 Gist。"
+            } else {
+                "使用已关联的 Gist。更换账号可在高级设置中选择自动查找。"
+            })
+            .text_sm()
+            .muted()
+            .w_fill();
         });
         ui.heading("同步范围");
         ui.text(format_args!(
@@ -1019,7 +1121,10 @@ impl Studio {
             cloud::filename()
         ))
         .w_fill();
-        ui.text("设备选择、启动设置和令牌保留在本机。收藏名称需单独开启同步，换机后请关联本机窗口。命令正文不上传。持有链接的人可读取非公开 Gist。").muted().w_fill();
+        ui.text("跨系统复制仅替换键盘层、键位和长按时间。保留本机鼠标、手柄和应用清单，应用和命令需要在本机设置。").muted().w_fill();
+        ui.text("设备、启动设置、令牌、窗口标题和命令正文不上传。")
+            .muted()
+            .w_fill();
         ui.row().w_fill().items_center().gap(10).children(|ui| {
             if let Some(p) = &self.saved.backup
                 && ui
@@ -1032,10 +1137,17 @@ impl Studio {
                 self.report(result, "已恢复备份，键盘已暂停");
             }
         });
-        if let Some((id, p, source)) = self.sync.pending.clone() {
+        if let Some(Preview {
+            id,
+            source,
+            state: preview,
+        }) = self.sync.pending.clone()
+        {
+            let p = &preview.profile;
             ui.card().w_fill().gap(10).children(|ui| {
                 ui.heading(format_args!(
-                    "云端方案   ·   {} ms   ·   空格层 {} 项   ·   Caps 层 {} 项",
+                    "{}   ·   {} ms   ·   空格层 {} 项   ·   Caps 层 {} 项",
+                    if self.sync.copying {format!("{OTHER_SYSTEM} → {SYSTEM} 键盘副本")} else {format!("{SYSTEM} 云端方案")},
                     p.hold_ms,
                     p.space.len(),
                     p.caps.len()
@@ -1045,10 +1157,22 @@ impl Studio {
                     p.windows.len(),
                     p.windows
                         .keys()
-                        .filter(|id| !self.saved.favorites.contains_key(*id))
+                        .filter(|id| !preview.favorites.contains_key(*id))
                         .count()
                 ))
                 .muted();
+                if self.sync.copying {
+                    ui.text("同一层、同一按键已关联的应用和本机命令优先保留。关联新应用后，同组键位一起生效。修改后可单独上传本系统方案。").w_fill().muted();
+                }
+                if let Some(apps)=&source.apps {
+                    ui.text("请核对应用路径。已关联且可用的本机路径优先保留，缺少的程序可稍后关联。").w_fill().muted();
+                    for (key,entry) in &apps.entries {
+                        if p.windows.contains_key(key) {
+                            let info=if entry.desktop.is_empty(){&entry.class}else{&entry.desktop};
+                            ui.text(format!("{}  ·  {}  ·  {}",preview.favorite_name(key),info,if preview.favorites.contains_key(key){"已匹配"}else{"待关联"})).text_sm().w_fill();
+                        }
+                    }
+                }
                 let old = &self.saved.profile;
                 for layer in 0..p.count() {
                     let prior = old.find(p.trigger(layer));
@@ -1063,7 +1187,12 @@ impl Studio {
                             format!(
                                 "{} → {}",
                                 key_name(k),
-                                v.strip_prefix("shortcut:").unwrap_or_else(|| label(v))
+                                if let Some(id) = crate::windows::reference(v) {
+                                    p.windows.get(id).filter(|s|!s.is_empty()).map(String::as_str)
+                                        .unwrap_or_else(||preview.favorite_name(id))
+                                } else if v=="local" && !self.saved.commands.contains_key(&format!("{}:{k}",p.trigger(layer))) {
+                                    "待设置命令"
+                                } else {v.strip_prefix("shortcut:").unwrap_or_else(|| label(v))}
                             )
                         })
                         .collect();
@@ -1116,13 +1245,13 @@ impl Studio {
                     .muted();
                 ui.row().gap(12).children(|ui| {
                     if ui
-                        .button("确认替换本地方案")
+                        .button(if self.sync.copying {"确认复制到本机"} else {"确认替换本地方案"})
                         .primary()
                         .disabled(blocked)
                         .clicked()
                     {
-                        let result = self.replace(p, Some((id, source)));
-                        self.report(result, "云端方案已保存，检查键位和鼠标和手柄后可重新启用");
+                        let result = self.replace(p.clone(), Some((id, source)));
+                        self.report(result, "已保存至本机。请检查键位、关联应用，再启用映射。");
                     }
                     if ui.button("取消").ghost().clicked() {
                         self.sync.pending = None;
@@ -1275,7 +1404,8 @@ impl App for Studio {
                                                 &mut self.draft.profile.controls,
                                                 &choices,
                                             ) {
-                                                self.output_panel = Some(self.page - 3);
+                                                self.output_panel =
+                                                    Some(editor::Output::Device(self.page - 3));
                                                 self.start_capture(ui);
                                             }
                                         }
@@ -1312,7 +1442,7 @@ mod tests {
             (cpui::Key::Delete, "Delete"),
             (cpui::Key::Home, "Home"),
         ] {
-            studio.output_panel = Some(1);
+            studio.output_panel = Some(editor::Output::Device(1));
             studio.capture = Some(crate::capture::Capture::new("auto", false));
             ctx.input.push_shortcut(cpui::Shortcut::new(key));
             ctx.frame(&mut target, &mut studio);
@@ -1323,6 +1453,40 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn keyboard_recording_edits_only_the_selected_draft_key() -> Result<()> {
+        use cpui::{Key, Shortcut};
+        let dir = tempfile::tempdir()?;
+        let mut studio = Studio::load(dir.path().into())?;
+        studio.save()?;
+        studio.layer = 0;
+        studio.selected = studio
+            .layout
+            .kanata
+            .keys
+            .iter()
+            .position(|k| k == "e")
+            .unwrap();
+        let saved = studio.saved.profile.clone();
+        let mut target = Offscreen::new(1180., 760., 1.)?;
+        let mut ctx = Context::new(crate::desktop::light());
+        ctx.frame(&mut target, &mut studio);
+        for (key, action) in [
+            (Shortcut::new(Key::Enter), "shortcut:Enter"),
+            (Shortcut::new('p').ctrl().shift(), "shortcut:Ctrl+Shift+P"),
+            (Shortcut::new(Key::Escape), "shortcut:Ctrl+Shift+P"),
+        ] {
+            studio.output_panel = Some(editor::Output::Keyboard);
+            studio.capture = Some(crate::capture::Capture::new("auto", false));
+            ctx.input.push_shortcut(key);
+            ctx.frame(&mut target, &mut studio);
+            assert!(studio.capture.is_none());
+            assert_eq!(studio.draft.profile.get(0, "e"), action);
+            assert_eq!(studio.saved.profile, saved);
+        }
+        Ok(())
+    }
     #[test]
     fn render_flow() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -1478,7 +1642,14 @@ mod tests {
         let new = Profile::preset(false);
         studio.replace(
             new.clone(),
-            Some(("deadbeef".into(), Some(Box::new(new.clone())))),
+            Some((
+                "deadbeef".into(),
+                Box::new(cloud::Source {
+                    profile: Some(new.clone()),
+                    apps: None,
+                    copying: false,
+                }),
+            )),
         )?;
         let mut studio = Studio::load(dir.path().into())?;
         assert_eq!(studio.saved.device, "local-device");

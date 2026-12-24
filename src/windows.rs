@@ -80,7 +80,7 @@ pub fn reference(action: &str) -> Option<&str> {
 pub fn action(value: &str) -> bool {
     value == ADD || reference(value).is_some()
 }
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     name.chars().count() <= 80 && !name.chars().any(char::is_control)
 }
 impl Profile {
@@ -132,12 +132,21 @@ impl Profile {
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+pub(crate) fn copy_id(source: &str, n: u32) -> String {
+    let seed = format!("tapfold-copy:{}:{source}:{n}", crate::profile::OS);
+    let hash = ring::digest::digest(&ring::digest::SHA256, seed.as_bytes());
+    hex(&hash.as_ref()[..16])
+}
 impl State {
     pub fn favorite_name<'a>(&'a self, id: &str) -> &'a str {
         if let Some(name) = self.profile.windows.get(id).filter(|n| !n.is_empty()) {
             return name;
         }
-        self.favorites.get(id).map_or("待关联应用", |f| &f.name)
+        self.favorites
+            .get(id)
+            .map(|f| f.name.as_str())
+            .or_else(|| self.pending_apps.get(id).map(|a| a.name.as_str()))
+            .unwrap_or("待关联应用")
     }
     pub fn action_name<'a>(&'a self, value: &'a str) -> &'a str {
         reference(value).map_or_else(|| crate::profile::label(value), |id| self.favorite_name(id))
@@ -147,7 +156,21 @@ impl State {
             .profile
             .windows
             .keys()
-            .map(|id| (format!("window:{id}"), self.favorite_name(id).to_owned()))
+            .map(|id| {
+                let action = format!("window:{id}");
+                let mut name = self.favorite_name(id).to_owned();
+                if !self.favorites.contains_key(id)
+                    && !self.pending_apps.contains_key(id)
+                    && self.profile.windows[id].is_empty()
+                {
+                    if let Some(slot) = self.profile.shortcuts(&action).first() {
+                        name = format!("待关联 · {slot}");
+                    } else {
+                        name = format!("待关联 · {}", &id[..6]);
+                    }
+                }
+                (action, name)
+            })
             .collect::<Vec<_>>();
         items.sort_by_cached_key(|(_, name)| name.to_lowercase());
         items
@@ -206,6 +229,8 @@ impl State {
         let portable = self.profile.windows.get_mut(id).context("收藏不存在")?;
         if let Some(f) = self.favorites.get_mut(id) {
             f.name = name.into();
+        } else if let Some(entry) = self.pending_apps.get_mut(id) {
+            entry.name = name.into();
         } else {
             ensure!(share, "请先关联本机窗口");
         }
@@ -223,6 +248,7 @@ impl State {
             .bindings
             .retain(|b| b.output != action);
         self.favorites.remove(id);
+        self.pending_apps.remove(id);
         Ok(())
     }
     // 0.1.x stored app targets inline next to shell commands. Stable IDs make
@@ -254,7 +280,29 @@ impl State {
             self.bind_app(i, key, target);
         }
     }
+    pub fn link_pending(&mut self, i: usize, key: &str, target: &Target) -> bool {
+        let Some(id) = reference(self.profile.get(i, key)) else {
+            return false;
+        };
+        if self.favorites.contains_key(id) {
+            return false;
+        }
+        self.favorites.insert(
+            id.to_owned(),
+            Favorite {
+                name: self
+                    .pending_apps
+                    .remove(id)
+                    .map_or_else(|| default_name(target), |entry| entry.name),
+                target: target.clone(),
+            },
+        );
+        true
+    }
     pub fn bind_app(&mut self, i: usize, key: &str, target: Target) {
+        if self.link_pending(i, key, &target) {
+            return;
+        }
         let existing = self
             .favorites
             .iter()

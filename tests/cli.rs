@@ -461,3 +461,35 @@ fn fullscreen_preferences_stay_local_and_pad_keys_round_trip() {
     call(&["game", "remove", "PRIVATE.EXE"], true);
     call(&["game", "on"], true);
 }
+
+#[test]
+fn plain_keys_and_chords_do_not_require_a_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    for key in [
+        "Enter",
+        "Home",
+        "Delete",
+        "Ctrl+Shift+P",
+        "F8",
+        "A",
+        "1",
+        "Ctrl+/",
+        "Ctrl+;",
+        "Grave",
+        "Ctrl+\\",
+        "Ctrl+'",
+    ] {
+        run(dir.path(), &["bind", "base", "f8", key], "", true);
+        assert_eq!(
+            run(dir.path(), &["config", "get"], "", true)["base"]["f8"],
+            format!("shortcut:{key}")
+        );
+    }
+    run(dir.path(), &["sync", "copy-from", "linux"], "", false);
+    run(dir.path(), &["sync", "pull", "--apps"], "", false);
+    run(dir.path(), &["sync", "push", "--apply"], "", false);
+    assert_eq!(
+        run(dir.path(), &["sync", "apps"], "", true)["entries"],
+        json!({})
+    );
+}

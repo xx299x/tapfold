@@ -318,6 +318,17 @@ fn shortcut(text: &str) -> Result<Vec<Key>> {
         }
         ensure!(main.is_none(), "快捷键只能包含一个普通按键");
         let key = match token {
+            "-" => Code(12, 189),
+            "=" => Code(13, 187),
+            "[" => Code(26, 219),
+            "]" => Code(27, 221),
+            ";" => Code(39, 186),
+            "'" => Code(40, 222),
+            "GRAVE" => Code(41, 192),
+            "\\" => Code(43, 220),
+            "," => Code(51, 188),
+            "." => Code(52, 190),
+            "/" => Code(53, 191),
             "SPACE" => Code(57, 32),
             "TAB" => Code(15, 9),
             "ENTER" | "RETURN" => Code(28, 13),

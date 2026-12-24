@@ -8,6 +8,7 @@ mod update;
 mod windows;
 
 mod backend;
+mod catalog;
 mod cloud;
 mod config;
 mod desktop;

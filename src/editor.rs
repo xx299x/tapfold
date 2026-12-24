@@ -6,6 +6,78 @@ use crate::{
 };
 use cpui::{IconName, Ui};
 
+#[derive(Clone, Copy)]
+pub(super) enum Output {
+    Keyboard,
+    Device(usize),
+}
+
+// Keep single keys accessible without knowing the action vocabulary.
+fn keyboard_outputs() -> &'static [(String, String)] {
+    static OUTPUTS: std::sync::LazyLock<Vec<(String, String)>> = std::sync::LazyLock::new(|| {
+        let mut choices = vec![(String::new(), "选择按键或常用动作".into())];
+        for (name, desc) in [
+            ("Enter", "回车"),
+            ("Delete", "删除"),
+            ("Home", "行首"),
+            ("End", "行尾"),
+            ("Space", "空格"),
+            ("Backspace", "退格"),
+            ("Tab", "制表"),
+            ("Esc", "退出"),
+            ("Insert", "插入"),
+            ("PageUp", "上翻页"),
+            ("PageDown", "下翻页"),
+            ("Left", "向左"),
+            ("Right", "向右"),
+            ("Up", "向上"),
+            ("Down", "向下"),
+        ] {
+            choices.push((format!("shortcut:{name}"), format!("{name} · {desc}")));
+        }
+        choices.extend(
+            ACTIONS
+                .iter()
+                .skip(1)
+                .filter(|(id, _)| {
+                    !matches!(
+                        *id,
+                        "left"
+                            | "down"
+                            | "up"
+                            | "rght"
+                            | "home"
+                            | "end"
+                            | "bspc"
+                            | "del"
+                            | "ret"
+                            | "esc"
+                            | "tab"
+                            | "pgup"
+                            | "pgdn"
+                    )
+                })
+                .map(|(id, name)| (id.to_string(), name.to_string())),
+        );
+        choices.extend(
+            ('A'..='Z')
+                .chain('0'..='9')
+                .map(|k| k.to_string())
+                .chain((1..=12).map(|k| format!("F{k}")))
+                .chain(
+                    [
+                        "Ctrl", "Shift", "Alt", "Win", "Grave", "-", "=", "[", "]", ";", "'", "\\",
+                        ",", ".", "/",
+                    ]
+                    .map(str::to_owned),
+                )
+                .map(|key| (format!("shortcut:{key}"), key)),
+        );
+        choices
+    });
+    &OUTPUTS
+}
+
 #[derive(Default)]
 pub(super) struct Editor {
     from_space: bool,
@@ -250,7 +322,15 @@ impl Studio {
             result => {
                 self.stop_capture();
                 match (output, result) {
-                    (Some(index), Ok(Some(text))) => {
+                    (Some(Output::Keyboard), Ok(Some(text))) => {
+                        let key = &self.layout.kanata.keys[self.selected];
+                        self.draft
+                            .bind(self.layer, key, &format!("shortcut:{text}"), None);
+                        self.edit.mode = None;
+                        self.edit.custom = None;
+                        self.edit.details = false;
+                    }
+                    (Some(Output::Device(index)), Ok(Some(text))) => {
                         self.panel[index].record_output(&mut self.draft.profile.controls, &text);
                     }
                     (Some(_), Err(e)) => self.report(Err(e), ""),
@@ -283,7 +363,7 @@ impl Studio {
                 ui.row().w_fill().h(92).justify_center().items_center().rounded(12).bg(muted).children(|ui| {
                     ui.text(if label.is_empty() { "等待按键…" } else { &label }).text_size(24).font_semibold();
                 });
-                ui.text(if output.is_some() { "按下 Enter、Delete、Home 等单键，或同时按下组合键。录入后可设置点按或持续按住。" } else if cap.window_only() {
+                ui.text(if matches!(output,Some(Output::Keyboard)) {"按下一个键或组合键，例如 Enter 或 Ctrl + Shift + P。松开后填入草稿，保存后生效。"} else if output.is_some() { "按下 Enter、Delete、Home 等单键，或同时按下组合键。录入后可设置点按或持续按住。" } else if cap.window_only() {
                     "当前只有窗口按键可用。按一个键，或先按住修饰键再按触发键。系统快捷键可手动选择。"
                 } else {
                     "单键直接按下再松开。组合层先按住触发键，再按修饰键，例如空格 + Alt。松开后预览。"
@@ -1113,7 +1193,7 @@ impl Studio {
         } else if i == BASE && p.find(key).is_some() {
             "修改轻按动作不会改变长按层。清除后 Caps Lock 轻按输出 Esc，其他键恢复原键。"
         } else {
-            "点击键帽进行编辑。长按触发键时执行所选动作。"
+            ""
         };
         ui.card().w_fill().gap(12).p(16).children(|ui| {
             ui.row().w_fill().items_center().gap(12).children(|ui| {
@@ -1129,17 +1209,21 @@ impl Studio {
                 }
                 ui.heading(&title);
                 ui.spacer();
+                if ui.button("录入按键").icon(IconName::Keyboard).outline().clicked() {
+                    self.output_panel=Some(Output::Keyboard);
+                    self.start_capture(ui);
+                }
                 if !self.edit.mode.is_some_and(|(l,k,_)|l==i && k==self.selected){self.edit.details=false;self.edit.custom=None;}
                 let mut mode = match self.edit.mode {
                     Some((l, k, m)) if l == i && k == self.selected => m,
                     _ if crate::windows::action(&action)=>3,
                     _ if action == "local" => 2,
-                    _ if action.starts_with("shortcut:") => 1,
+                    _ if action.starts_with("shortcut:") && !keyboard_outputs().iter().any(|(k,_)|k==&action) => 1,
                     _ => 0,
                 };
                 ui.select(
                     &mut mode,
-                    &[(0, "常用动作"), (1, "快捷键"), (2, "本机命令"),(3,"窗口管理")],
+                    &[(0, "按键与动作"), (1, "快捷键"), (2, "本机命令"),(3,"窗口管理")],
                 )
                 .w(122);
                 if mode!=3 { self.edit.custom=None; self.edit.details=false; }
@@ -1158,15 +1242,18 @@ impl Studio {
                 ui.row().w_fill().items_center().gap(12).children(|ui|{
                 match mode {
                     0 => {
-                        let mut value = if ACTIONS.iter().any(|(v, _)| *v == action) {
-                            action.as_str()
-                        } else {
-                            ""
+                        let choices = keyboard_outputs();
+                        let mut value = if choices.iter().any(|(v,_)|v==&action) {action.clone()} else {
+                            choices.iter().find(|(v,_)|v.starts_with("shortcut:") && crate::profile::output(v).is_ok_and(|out|out==action)).map(|(v,_)|v.clone()).unwrap_or_default()
                         };
-                        if ui.combobox(&mut value, ACTIONS).w(230).changed() {
-                            self.draft.bind(i, key, value, None);
+                        if ui.combobox(&mut value, choices).w_fill().changed() {
+                            self.draft.bind(i,key,&value,None);
                         }
-                        ui.spacer();
+                        for name in ["Enter","Delete","Home"] {
+                            if ui.button(name).small().outline().clicked() {
+                                self.draft.bind(i,key,&format!("shortcut:{name}"),None);
+                            }
+                        }
                     }
                     1 => {
                         let mut text = action.strip_prefix("shortcut:").unwrap_or("").to_owned();
@@ -1178,11 +1265,15 @@ impl Studio {
                         {
                             self.draft.bind(i, key, &format!("shortcut:{text}"), None);
                         }
-                        hint = "用 + 连接按键，如 Ctrl+Shift+P 或 Ctrl+Win。松开时自动释放。";
+                        if !text.is_empty() && crate::controls::validate_chord(&text).is_err() {
+                            hint = "请按键录入，或用 + 连接按键，例如 Ctrl+Shift+P。";
+                        }
                     }
                     3=>{
                         self.window_target(ui,i,key,&action);
-                        hint="直接选择应用或窗口，保存后按键唤起。收藏前台窗口会打开确认框。";
+                        if crate::windows::reference(&action).is_some_and(|id|!self.draft.favorites.contains_key(id)) {
+                            hint="待关联。选择本机应用或运行中的窗口后，引用这项收藏的所有键位一起生效。";
+                        }
                     }
                     _ => {
                         let mut cmd = match self.draft.commands.get(&slot){Some(Local::Script(cmd))=>cmd.clone(), _=>String::new()};
@@ -1216,7 +1307,7 @@ impl Studio {
             if self.edit.mode==Some((i,self.selected,3)) && !blocked && self.edit.details {
                 self.window_details(ui,i,key);
             }
-            ui.text(hint).text_sm().muted().w_fill();
+            if !hint.is_empty() {ui.text(hint).text_sm().muted().w_fill();}
         });
     }
 }

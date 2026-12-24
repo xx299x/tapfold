@@ -148,9 +148,9 @@ impl Capture {
                 };
                 let mut keys = vec![k];
                 for (held, modifier) in [
+                    (sc.mods.ctrl, "ctrl"),
                     (sc.mods.alt, "alt"),
                     (sc.mods.shift, "shift"),
-                    (sc.mods.ctrl, "ctrl"),
                     (sc.mods.cmd, "super"),
                 ] {
                     if held {
@@ -315,6 +315,8 @@ pub fn device_output(keys: &[String]) -> Result<String> {
             "super" => "Win",
             "alt" => "Alt",
             "shift" => "Shift",
+            "grv" => "Grave",
+            "-" | "=" | "[" | "]" | ";" | "'" | "\\" | "," | "." | "/" => k,
             "spc" => "Space",
             "ret" => "Enter",
             "bspc" => "Backspace",

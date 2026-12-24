@@ -17,7 +17,7 @@ const HELP: &str = r#"Tapfold
   tapfold window add ID [--separate]   收藏窗口，默认复用同应用条目
   tapfold window link REF ID           为收藏关联本机窗口
   tapfold window rename REF NAME       修改收藏名
-  tapfold window share REF on|off      上传配置时是否包含收藏名称
+  tapfold window share REF on|off      仅上传方案时是否包含名称
   tapfold window bind LAYER KEY REF [--replace]  绑定收藏，缺少键层时创建
   tapfold window recall REF            唤起收藏
   tapfold window remove REF [--detach] 删除收藏，已绑定时需确认解除
@@ -38,7 +38,7 @@ const HELP: &str = r#"Tapfold
   tapfold layer edit KEY NEW_KEY NAME  修改触发键和名称
   tapfold layer remove KEY             移除自定义层
   tapfold layer grave                  添加反引号指针层
-  tapfold bind LAYER KEY ACTION        设置常用动作或 shortcut:Ctrl+Shift+P
+  tapfold bind LAYER KEY ACTION        设置动作、单键或组合，例如 Enter、Ctrl+Shift+P
   tapfold bind LAYER KEY --command -   从标准输入读取本机命令
   tapfold unbind LAYER KEY             清除绑定
   tapfold mouse|pad layer ...          设备键层 list / show / options / add / edit / rename / remove
@@ -60,8 +60,10 @@ const HELP: &str = r#"Tapfold
   tapfold update download              下载并核验新版安装包
   tapfold update install               校验后启动系统安装流程
   tapfold sync status                  本地同步信息，不联网
+  tapfold sync copy-from linux|windows [ID] [--apply]  预览或复制另一系统的键盘方案
   tapfold sync pull [ID] [--apply]     默认只预览，--apply 才会替换
-  tapfold sync push [ID|--new]         自动查找账号配置，也可指定 ID 或显式新建
+  tapfold sync apps                    本地预览要同步的本系统收藏、应用名和路径
+  tapfold sync push [ID|--new] [--apps] 加 --apps 一起上传本系统收藏、名称和路径
   tapfold -V, --version                版本号
 
 LAYER 为 base、spc、caps 或自定义触发键，例如 grv、spc+alt。常用键名见 actions。
@@ -175,11 +177,12 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
                 .find(|w| w.id == *win)
                 .context("窗口已关闭")?;
             let target = w.target();
-            let name = if s.favorites.contains_key(*id) {
+            let name = if s.favorites.contains_key(*id) || s.pending_apps.contains_key(*id) {
                 s.favorite_name(id).to_owned()
             } else {
                 crate::windows::default_name(&target)
             };
+            s.pending_apps.remove(*id);
             s.favorites
                 .insert(id.to_string(), crate::windows::Favorite { target, name });
         }
@@ -277,7 +280,7 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
         }
         ["status"] | ["sync", "status"] => {
             return Ok(
-                json!({"platform":profile::OS,"configured":prev.is_some(),"root":root,"layers":s.profile.count(),"local_commands":s.commands.values().filter(|c|matches!(c,crate::applications::Local::Script(_))).count(),"applications":s.profile.windows.len(),"gist":s.gist,"matches_last_sync":s.synced.as_ref()==Some(&s.profile),"backup":s.backup.is_some()}),
+                json!({"platform":profile::OS,"configured":prev.is_some(),"root":root,"layers":s.profile.count(),"local_commands":s.commands.values().filter(|c|matches!(c,crate::applications::Local::Script(_))).count(),"applications":s.profile.windows.len(),"gist":s.gist,"matches_last_sync":s.matches_sync(),"backup":s.backup.is_some()}),
             );
         }
         ["config", "get"] => return Ok(serde_json::to_value(&s.profile)?),
@@ -373,15 +376,45 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
                 !a.is_empty() && *a != "local",
                 "本机命令请通过 --command - 传入"
             );
-            s.bind(layer(&s.profile, t)?, k, a, None);
+            let value = if profile::ACTIONS.iter().any(|(name, _)| name == a)
+                || crate::controls::validate_chord(a).is_err()
+            {
+                a.to_string()
+            } else {
+                format!("shortcut:{a}")
+            };
+            s.bind(layer(&s.profile, t)?, k, &value, None);
         }
         ["unbind", t, k] => {
             let i = layer(&s.profile, t)?;
             ensure!(!s.profile.get(i, k).is_empty(), "此键位没有绑定");
             s.bind(i, k, "", None);
         }
-        ["sync", op @ ("push" | "pull"), rest @ ..] => {
-            let pull = *op == "pull";
+        ["sync", "apps"] => {
+            let catalog = crate::catalog::Catalog::export(&s);
+            catalog.validate()?;
+            return Ok(json!(catalog));
+        }
+        ["sync", op @ ("push" | "pull" | "copy-from"), rest @ ..] => {
+            let copy = *op == "copy-from";
+            let rest = if copy {
+                let Some((system, rest)) = rest.split_first() else {
+                    bail!("请指定来源系统 {}", profile::OTHER_OS)
+                };
+                ensure!(
+                    *system == profile::OTHER_OS,
+                    "请指定另一系统 {}，同系统下载请用 sync pull",
+                    profile::OTHER_OS
+                );
+                rest
+            } else {
+                rest
+            };
+            let pull = *op == "pull" || copy;
+            let (rest, apps) = match rest {
+                [head @ .., "--apps"] if !pull => (head, true),
+                _ => (rest, false),
+            };
             let (rest, apply) = match rest {
                 [head @ .., "--apply"] if pull => (head, true),
                 _ => (rest, false),
@@ -390,19 +423,24 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
                 [] => s.gist.clone(),
                 ["--new"] if !pull => String::new(),
                 [id] if !id.trim().is_empty() && !id.starts_with('-') => id.to_string(),
-                _ => bail!("请使用 sync push [ID|--new] 或 sync pull [ID] [--apply]"),
+                _ => bail!(
+                    "请使用 sync push [ID|--new] [--apps]、sync pull [ID] [--apply] 或 sync copy-from {} [ID] [--apply]",
+                    profile::OTHER_OS
+                ),
             };
             if !pull {
                 ensure!(prev.is_some(), "请先保存配置");
             }
             let token = env::var("TAPFOLD_GIST_TOKEN").unwrap_or_default();
             let (reply, _) = cloud::run(
-                if pull {
+                if copy {
+                    Job::CopyKeys
+                } else if pull {
                     Job::Download
                 } else if rest == ["--new"] {
-                    Job::Create
+                    Job::Create(apps)
                 } else {
-                    Job::Upload
+                    Job::Upload(apps)
                 },
                 s.clone(),
                 id,
@@ -410,17 +448,21 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
                 false,
             )?;
             match reply {
-                Reply::Downloaded(id, p, _) if !apply => {
-                    return Ok(json!({"gist":id,"changed":s.profile!=p,"profile":p,"saved":false}));
+                Reply::Downloaded(id, p, source) if !apply => {
+                    let changed = s.profile != p
+                        || source
+                            .apps
+                            .as_ref()
+                            .is_some_and(|a| *a != crate::catalog::Catalog::export(&s));
+                    return Ok(
+                        json!({"gist":id,"changed":changed,"apps":source.apps,"profile":p,"saved":false}),
+                    );
                 }
                 Reply::Downloaded(id, p, baseline) => {
-                    s.gist = id;
-                    s.synced = baseline.map(|p| *p);
-                    s.replace(p, false);
+                    baseline.apply(&mut s, id, p);
                 }
-                Reply::Uploaded(id, p) => {
-                    s.gist = id;
-                    s.synced = Some(p);
+                Reply::Uploaded(id, p, apps) => {
+                    s.uploaded(id, p, apps);
                 }
                 Reply::Forgotten => unreachable!(),
             }
