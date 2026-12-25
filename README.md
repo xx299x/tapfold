@@ -2,7 +2,7 @@
 
 **轻按如常，长按展开。** 按住空格，让 E / S / D / F 变成方向键；松开，继续打字。用顺手的组合键编辑文字、切换窗口，也能配置鼠标与手柄。
 
-[官网](https://xx299x.github.io/tapfold-pages/) · [界面预览](https://xx299x.github.io/tapfold-pages/preview/) · [下载最新版本](https://github.com/xx299x/tapfold/releases/latest) · [使用手册](docs/guide.md) · [推荐键位](docs/shortcuts.md) · [AI 配置指南](docs/ai-configuration.md)
+[官网](https://tapfold-key.pages.dev/) · [界面预览](https://tapfold-key.pages.dev/preview/) · [下载最新版本](https://github.com/xx299x/tapfold/releases/latest) · [使用手册](docs/guide.md) · [推荐键位](docs/shortcuts.md) · [AI 配置指南](docs/ai-configuration.md)
 
 ![Tapfold 可视化键盘编辑器](docs/keyboard.png)
 
@@ -10,7 +10,7 @@
 
 | 系统 | 下载 |
 | --- | --- |
-| macOS 13+，Apple 芯片 / Intel | [预览版安装和授权说明](docs/macos.md) |
+| macOS 13+，Apple 芯片 / Intel | [下载通用预览版](https://github.com/xx299x/tapfold/releases/latest/download/Tapfold-macOS-universal.zip) · [安装和授权说明](docs/macos.md) |
 | Windows x64 | [下载安装程序](https://github.com/xx299x/tapfold/releases/latest/download/Tapfold-windows-x64-setup.exe) |
 | Debian / Ubuntu 系 Linux x64，glibc ≥ 2.39 | [下载 DEB](https://github.com/xx299x/tapfold/releases/latest/download/Tapfold-linux-amd64.deb)，运行 `sudo apt install ./Tapfold-linux-amd64.deb` |
 

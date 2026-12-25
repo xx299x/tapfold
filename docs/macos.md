@@ -2,7 +2,7 @@
 
 支持 macOS 13 及以上，Apple 芯片和 Intel 共用一个通用包。预览版使用本机辅助功能和 Core Graphics，无需安装 Kanata 驱动。
 
-1. 从 [GitHub Actions](https://github.com/xx299x/tapfold/actions/workflows/package.yml) 成功的构建中下载 `installer-macOS`，解开外层压缩包与 `Tapfold-macOS-universal.zip`，把 Tapfold.app 拖入「应用程序」。
+1. [下载 macOS 通用预览包](https://github.com/xx299x/tapfold/releases/latest/download/Tapfold-macOS-universal.zip)，解压 `Tapfold-macOS-universal.zip`，把 Tapfold.app 拖入「应用程序」。
 2. 预览包使用临时签名，尚无 Apple Developer ID 签名和公证。若系统阻止启动，请先核实来源。可以使用下方命令自行构建。
 3. 打开「系统设置 → 隐私与安全性 → 辅助功能」，允许 Tapfold 控制键盘和鼠标，重新打开应用。只有启用对应映射时才创建监听。重新安装后可能需要重新授权。
 4. 保存默认方案，点击「启用键盘」，在文本编辑器按住空格再按 S / F，松开后继续输入。空格 + F1 可收藏当前应用，功能键可能需配合 Fn。点击「暂停」停止，紧急停止键盘可同时按 Control + 空格 + Esc。

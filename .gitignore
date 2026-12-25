@@ -17,3 +17,4 @@ macos.json
 tapfold-macos.json
 tapfold-macos-apps.json
 /dist
+/.wrangler/

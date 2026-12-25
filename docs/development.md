@@ -30,4 +30,8 @@ node site/build.mjs
 python3 -m http.server 4173 --directory target/site
 ```
 
-打开 `http://localhost:4173`。页面源码在 `site/`，构建结果在 `target/site/`。主仓库的工作流检查静态页。登录有权限的 gh 账号后，运行 `site/deploy.sh` 构建并推送到 [tapfold-pages](https://github.com/xx299x/tapfold-pages) 的 main 分支，GitHub Pages 从根目录发布。网站与安装包独立更新。
+打开 `http://localhost:4173`。页面源码在 `site/`，构建结果在 `target/site/`。主仓库工作流检查静态页。网站与安装包独立更新。
+
+[官网](https://tapfold-key.pages.dev/) 使用 Cloudflare Pages 的 `tapfold-key` 项目。Linux 使用系统钥匙串时需安装 `libsecret-tools`。登录有权限的 GitHub CLI 和 Wrangler 后，运行 `site/deploy.sh`，脚本会构建静态页，推送到 [tapfold-pages](https://github.com/xx299x/tapfold-pages) 的 main 分支，再通过 Wrangler 上传同一份文件。GitHub Pages 保留为[镜像](https://xx299x.github.io/tapfold-pages/)。
+
+如需让网站仓库每次推送自动发布到 Cloudflare，先在该仓库的 Actions Secrets 配置有 Pages 编辑权限的 `CLOUDFLARE_API_TOKEN`，再配置 Actions 变量 `CLOUDFLARE_ACCOUNT_ID`。设置后由网站仓库的工作流上传，脚本会跳过本机上传。不要把本机 OAuth 登录信息提交到仓库。
