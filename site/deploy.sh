@@ -11,7 +11,7 @@ git -C "$work" switch -C main
 cp -R target/site/. "$work/"
 cp LICENSE "$work/"
 touch "$work/.nojekyll"
-git -C "$work" add -- .nojekyll LICENSE LICENSE.txt index.html style.css app.js assets/
+git -C "$work" add -- .nojekyll LICENSE LICENSE.txt index.html style.css app.js assets/ preview/
 if ! git -C "$work" diff --cached --quiet; then
   git -C "$work" commit -m "Update Tapfold website"
   git -C "$work" push origin HEAD:main

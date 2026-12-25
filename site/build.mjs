@@ -13,4 +13,15 @@ for (const [source, name] of [['assets/tapfold.png','tapfold.png'],['docs/favori
   await cp(path.join(root, source), path.join(output, 'assets', name));
 }
 await cp(path.join(root, 'LICENSE'), path.join(output,'LICENSE.txt'));
+const preview = path.join(output, 'preview');
+await mkdir(preview);
+for (const file of ['index.html', 'preview.js']) {
+  await cp(path.join(root, 'site/preview', file), path.join(preview, file));
+}
+for (const screen of ['welcome', 'start', 'keyboard', 'mouse', 'pad', 'windows', 'settings', 'sync', 'advanced', 'copy']) {
+  for (const suffix of ['.webp', '-dark.webp']) {
+    const file = screen + suffix;
+    await cp(path.join(root, 'site/preview', file), path.join(preview, file));
+  }
+}
 console.log(`Static site built: ${output}`);

@@ -2,7 +2,7 @@
 
 **轻按如常，长按展开。** 按住空格，让 E / S / D / F 变成方向键；松开，继续打字。用顺手的组合键编辑文字、切换窗口，也能配置鼠标与手柄。
 
-[官网](https://xx299x.github.io/tapfold-pages/) · [下载最新版本](https://github.com/xx299x/tapfold/releases/latest) · [使用手册](docs/guide.md) · [推荐键位](docs/shortcuts.md) · [AI 配置指南](docs/ai-configuration.md)
+[官网](https://xx299x.github.io/tapfold-pages/) · [界面预览](https://xx299x.github.io/tapfold-pages/preview/) · [下载最新版本](https://github.com/xx299x/tapfold/releases/latest) · [使用手册](docs/guide.md) · [推荐键位](docs/shortcuts.md) · [AI 配置指南](docs/ai-configuration.md)
 
 ![Tapfold 可视化键盘编辑器](docs/keyboard.png)
 

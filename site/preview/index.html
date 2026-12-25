@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>界面预览 · Tapfold</title>
+  <link rel="icon" href="../assets/tapfold.png">
+  <link rel="stylesheet" href="../style.css">
+  <script src="preview.js" defer></script>
+  <style>
+    body {max-width:1220px;margin:auto;padding:0 20px 24px}
+    body.preview-dark {--paper:#15191d;--ink:#eff4f2;--line:#414946;--muted:#a8b6ae;color-scheme:dark}
+    header,nav {display:flex;align-items:center;gap:12px}
+    header {justify-content:space-between;margin:22px 0;flex-wrap:wrap}
+    select,button {font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:9px 14px;cursor:pointer}
+    #full {display:block;cursor:zoom-in}
+    #screen {width:100%;border-radius:12px;box-shadow:0 8px 32px #0b2c2414;border:1px solid var(--line)}
+    p {font-size:14px;text-align:center;margin:22px 0 0}
+    footer {text-align:center;font-size:13px;margin-top:10px;color:var(--muted)}
+    footer a {text-decoration:underline;text-underline-offset:3px}
+    @media(max-width:540px) {
+      body {padding-inline:12px}
+      header {margin:16px 0}
+      nav {width:100%;font-size:14px}
+      select {flex:1}
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="../" class="brand" aria-label="返回 Tapfold 官网"><img src="../assets/tapfold.png" alt="" width="32" height="32">tapfold</a>
+    <nav aria-label="界面预览">
+      <select aria-label="选择界面">
+        <option value="keyboard">键盘</option>
+        <option value="mouse">鼠标</option>
+        <option value="pad">手柄</option>
+        <option value="windows">窗口管理</option>
+        <option value="sync">同步</option>
+        <option value="advanced">连接设置</option>
+        <option value="copy">跨系统键位预览</option>
+        <option value="settings">设置</option>
+        <option value="welcome">首次使用</option>
+        <option value="start">使用指南</option>
+      </select>
+      <button type="button">切换深色</button>
+    </nav>
+  </header>
+  <main>
+    <a id="full" href="keyboard.webp" target="_blank" rel="noopener"><img id="screen" alt="Tapfold 键盘" src="keyboard.webp"></a>
+    <p>桌面端截图 · 示例数据 · 点击图片查看原图</p>
+  </main>
+  <footer><a href="../">返回官网</a>　<a href="../LICENSE.txt">MITNC-1.0</a></footer>
+</body>
+</html>
