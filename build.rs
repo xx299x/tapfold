@@ -41,7 +41,7 @@ fn main() {
     );
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=native");
-    for name in ["Cocoa", "ApplicationServices", "GameController"] {
+    for name in ["Cocoa", "ApplicationServices", "GameController", "IOKit"] {
         println!("cargo:rustc-link-lib=framework={name}");
     }
 }

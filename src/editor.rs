@@ -15,7 +15,7 @@ pub(super) enum Output {
 // Keep single keys accessible without knowing the action vocabulary.
 fn keyboard_outputs() -> &'static [(String, String)] {
     static OUTPUTS: std::sync::LazyLock<Vec<(String, String)>> = std::sync::LazyLock::new(|| {
-        let mut choices = vec![(String::new(), "选择按键或常用动作".into())];
+        let mut choices = vec![(String::new(), "跟随原键".into())];
         for (name, desc) in [
             ("Enter", "回车"),
             ("Delete", "删除"),
@@ -919,7 +919,7 @@ impl Studio {
                 });
             }
             if self.layer == BASE && p.find(key).is_some() {
-                return Some(if key == "caps" { "Esc" } else { "长按层" });
+                return Some("长按层");
             }
             None
         });
@@ -1198,8 +1198,14 @@ impl Studio {
                 && !matches!(key.as_str(), "rctl" | "rmet" | "ralt"));
         let mut hint = if !blocked && p.transition(i, key).is_some() {
             "绑定右侧修饰键后，仅左侧用于切层。清除动作可恢复双侧切层。"
+        } else if i == BASE && key == "caps" {
+            if action.is_empty() {
+                "轻按切换大小写，长按进入窗口层。"
+            } else {
+                "清除后轻按恢复大小写切换，长按仍进入窗口层。"
+            }
         } else if i == BASE && p.find(key).is_some() {
-            "修改轻按动作不会改变长按层。清除后 Caps Lock 轻按输出 Esc，其他键恢复原键。"
+            "清除后轻按恢复原键，长按层不变。"
         } else {
             ""
         };

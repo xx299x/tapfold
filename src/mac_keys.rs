@@ -227,7 +227,8 @@ impl Layers {
                     return Consume;
                 }
                 let tap = match p.get(BASE, k) {
-                    "" if k == "caps" => "esc",
+                    // The native flags-changed event already carries the lock state.
+                    "" if k == "caps" => return Pass,
                     "" => k,
                     value => value,
                 };
@@ -325,6 +326,43 @@ mod tests {
         );
         assert_eq!(key("esc", true, modifier("lctl")), Action::Stop);
     }
+    #[test]
+    fn mac_caps_taps_follow_the_system_unless_bound() {
+        use Action::*;
+        use std::time::Duration;
+        for full in [false, true] {
+            let mut p = Profile::preset(full);
+            let mut l = Layers::default();
+            let t = Instant::now();
+            for action in ["", "esc", "shortcut:Esc", ""] {
+                p.set(BASE, "caps", action);
+                assert_eq!(l.event(&p, "caps", true, false, 0, t), Consume);
+                let result = l.event(&p, "caps", false, false, 0, t + Duration::from_millis(50));
+                assert_eq!(
+                    result,
+                    if action.is_empty() {
+                        Pass
+                    } else {
+                        Emit(BASE, action.into())
+                    }
+                );
+            }
+            l.event(&p, "caps", true, false, 0, t);
+            assert_eq!(
+                l.event(&p, "caps", false, false, 0, t + Duration::from_millis(200)),
+                Consume
+            );
+            if full {
+                l.event(&p, "caps", true, false, 0, t);
+                assert_eq!(
+                    l.event(&p, "f", true, false, 0, t),
+                    Emit(1, "M-rght".into())
+                );
+                assert_eq!(l.event(&p, "caps", false, false, 0, t), Consume);
+            }
+        }
+    }
+
     #[test]
     fn mac_default_keyboard_outputs_are_known() {
         let p = Profile::preset(true);

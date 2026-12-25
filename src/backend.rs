@@ -310,7 +310,7 @@ fn render(state: &State, event: Option<&str>) -> Result<String> {
     for &key in &keys {
         let mut tap = action(BASE, key)?;
         if tap == "_" {
-            tap = if key == "caps" { "esc" } else { key }.into();
+            tap = key.into();
         }
         let mut primary = if let Some(i) = p.find(key) {
             let ms = if key == "caps" {
@@ -629,6 +629,30 @@ mod tests {
         config::Config,
         profile::{ACTIONS, editable},
     };
+    #[test]
+    fn clearing_caps_restores_the_original_tap_and_keeps_the_layer() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        for full in [false, true] {
+            let mut state = State {
+                profile: crate::profile::Profile::preset(full),
+                ..Default::default()
+            };
+            let original = render(&state, None)?;
+            assert!(original.contains("(tap-hold-press 200 200 caps (layer-while-held layer1))"));
+            for value in ["esc", "shortcut:Esc"] {
+                state.bind(BASE, "caps", value, None);
+                assert!(
+                    render(&state, None)?
+                        .contains("(tap-hold-press 200 200 esc (layer-while-held layer1))")
+                );
+                state.bind(BASE, "caps", "", None);
+                assert_eq!(render(&state, None)?, original);
+            }
+            check(dir.path(), &state)?;
+        }
+        Ok(())
+    }
+
     // Run alone on a Windows CI worker. Attaching to the backend console
     // changes the test process's console association.
     #[cfg(windows)]
@@ -837,7 +861,7 @@ fn application_targets_and_composite_layers() -> Result<()> {
     s.bind(i, "grv", "", Some("echo example"));
     check(dir.path(), &s)?;
     let cfg = render(&s, None)?;
-    assert!(cfg.contains("(tap-hold-press 120 120 esc"));
+    assert!(cfg.contains("(tap-hold-press 120 120 caps (layer-while-held layer1))"));
     assert!(cfg.contains("(switch") && !cfg.contains("LocalDemo"));
     let text = serde_json::to_string(&s.profile)?;
     assert!(!text.contains("LocalDemo") && !text.contains("demo.desktop"));

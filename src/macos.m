@@ -2,6 +2,8 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <GameController/GameController.h>
+#import <IOKit/hidsystem/IOHIDLib.h>
+#import <IOKit/hidsystem/IOHIDParameter.h>
 
 typedef bool (*Handler)(void *, uint16_t, bool, bool, uint32_t);
 typedef struct {
@@ -11,8 +13,20 @@ typedef struct {
     void *state;
     bool failed;
     bool capsDown;
+    bool capsLocked;
+    io_connect_t hid;
 } Tap;
 static const int64_t marker = 0x546170466f6c64;
+
+// macOS can update the hardware lock before the session tap receives the
+// event. Undo that side effect for a layer chord or a custom tap only.
+static void restoreCaps(Tap *tap) {
+    bool locked;
+    if (tap->hid && IOHIDGetModifierLockState(tap->hid, kIOHIDCapsLockState, &locked) == KERN_SUCCESS
+        && locked != tap->capsLocked) {
+        IOHIDSetModifierLockState(tap->hid, kIOHIDCapsLockState, tap->capsLocked);
+    }
+}
 
 static CGEventRef dispatchInput(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *info) {
     Tap *tap = info;
@@ -30,10 +44,21 @@ static CGEventRef dispatchInput(CGEventTapProxy proxy, CGEventType type, CGEvent
     }
     bool repeat = !mouse && CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat);
     uint32_t flags = CGEventGetFlags(event) & 0x1e0000;
-    if (tap->handler(tap->state, key, down, repeat, flags)) return NULL;
-    // Caps is a layer key, so its lock flag must not change unmapped letters.
-    if (!mouse) CGEventSetFlags(event, CGEventGetFlags(event) & ~kCGEventFlagMaskAlphaShift);
-    return event;
+    bool consumed = tap->handler(tap->state, key, down, repeat, flags);
+    if (!mouse && key == 57) {
+        if (!down && consumed) restoreCaps(tap);
+        if (!consumed) tap->capsLocked = (CGEventGetFlags(event) & kCGEventFlagMaskAlphaShift) != 0;
+    } else if (!mouse && !consumed) {
+        CGEventFlags current = CGEventGetFlags(event);
+        if (tap->capsDown) {
+            // An unmapped letter during a hold uses the pre-press state.
+            CGEventSetFlags(event, tap->capsLocked ? current | kCGEventFlagMaskAlphaShift
+                                                  : current & ~kCGEventFlagMaskAlphaShift);
+        } else {
+            tap->capsLocked = (current & kCGEventFlagMaskAlphaShift) != 0;
+        }
+    }
+    return consumed ? NULL : event;
 }
 
 void *tf_open(bool mouse, Handler handler, void *state) {
@@ -51,6 +76,16 @@ void *tf_open(bool mouse, Handler handler, void *state) {
         if (!tap->port) { free(tap); return NULL; }
         tap->source = CFMachPortCreateRunLoopSource(NULL, tap->port, 0);
         if (!tap->source) { CFRelease(tap->port); free(tap); return NULL; }
+        if (!mouse) {
+            tap->capsLocked = (CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState) & kCGEventFlagMaskAlphaShift) != 0;
+            io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"));
+            if (service) {
+                io_connect_t handle = IO_OBJECT_NULL;
+                if (IOServiceOpen(service, mach_task_self(), kIOHIDParamConnectType, &handle) == KERN_SUCCESS)
+                    tap->hid = handle;
+                IOObjectRelease(service);
+            }
+        }
         CFRunLoopAddSource(CFRunLoopGetCurrent(), tap->source, kCFRunLoopDefaultMode);
         CGEventTapEnable(tap->port, true);
         return tap;
@@ -65,6 +100,8 @@ bool tf_tick(Tap *tap, double timeout) {
 void tf_close(Tap *tap) {
     CFRunLoopRemoveSource(CFRunLoopGetCurrent(), tap->source, kCFRunLoopDefaultMode);
     CFMachPortInvalidate(tap->port);
+    if (tap->capsDown) restoreCaps(tap);
+    if (tap->hid) IOServiceClose(tap->hid);
     CFRelease(tap->source);
     CFRelease(tap->port);
     free(tap);

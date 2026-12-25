@@ -18,7 +18,7 @@ await mkdir(preview);
 for (const file of ['index.html', 'preview.js']) {
   await cp(path.join(root, 'site/preview', file), path.join(preview, file));
 }
-for (const screen of ['welcome', 'start', 'keyboard', 'mouse', 'pad', 'windows', 'settings', 'sync', 'advanced', 'copy']) {
+for (const screen of ['welcome', 'start', 'keyboard', 'caps', 'mouse', 'pad', 'windows', 'settings', 'sync', 'advanced', 'copy']) {
   for (const suffix of ['.webp', '-dark.webp']) {
     const file = screen + suffix;
     await cp(path.join(root, 'site/preview', file), path.join(preview, file));

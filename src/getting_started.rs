@@ -52,7 +52,7 @@ impl Studio {
                     .w_fill();
                 ui.text_input(&mut self.learn.text).w_fill()
                     .placeholder("在这里打几个字，再试试空格 + S / F");
-                ui.text("空格 + E / D 是上下移动，适合到多行文本编辑器里试。轻按 Caps Lock 会输出 Esc。")
+                ui.text("空格 + E / D 是上下移动，适合到多行文本编辑器里试。默认轻按 Caps Lock 切换大小写。")
                     .text_sm().muted().w_fill();
                 if self.engine.is_none() {
                     ui.text("当前未启用：练习框只会正常打字。先完成第 1 步。")

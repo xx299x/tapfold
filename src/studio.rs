@@ -627,7 +627,7 @@ impl Studio {
                         ui.text(detail).muted();
                     });
                 }
-                ui.text("轻按空格仍是空格，轻按 Caps Lock 为 Esc。默认推荐里的组合键可逐步学习，不必一次记住。")
+                ui.text("轻按空格正常输入，轻按 Caps Lock 切换大小写。长按动作可以在窗口层设置。")
                     .text_sm()
                     .muted();
             }
@@ -1786,6 +1786,17 @@ mod tests {
         assert_eq!(app.draft.profile.trigger(app.layer), "spc+alt");
         click(&mut app, "基础层");
         assert_eq!(app.layer, crate::profile::BASE);
+        // Simulate the explicit Esc selected in the base layer, then use the real clear button.
+        app.selected = app
+            .layout
+            .kanata
+            .keys
+            .iter()
+            .position(|k| k == "caps")
+            .unwrap();
+        app.draft.bind(app.layer, "caps", "shortcut:Esc", None);
+        click(&mut app, "清除");
+        assert_eq!(app.draft.profile.get(app.layer, "caps"), "");
         click(&mut app, "空格 + Alt");
         assert_eq!(app.draft.profile.trigger(app.layer), "spc+alt");
         assert!(app.dirty());
