@@ -20,7 +20,7 @@ static CGEventRef dispatchInput(CGEventTapProxy proxy, CGEventType type, CGEvent
         tap->failed = true;
         return event;
     }
-    if (!event || CGEventGetIntegerValueField(event, kCGEventSourceUserData) == marker) return event;
+    if (tap->failed || !event || CGEventGetIntegerValueField(event, kCGEventSourceUserData) == marker) return event;
     bool mouse = type == kCGEventOtherMouseDown || type == kCGEventOtherMouseUp;
     uint16_t key = CGEventGetIntegerValueField(event, mouse ? kCGMouseEventButtonNumber : kCGKeyboardEventKeycode);
     bool down = type == kCGEventKeyDown || type == kCGEventOtherMouseDown;
@@ -31,6 +31,8 @@ static CGEventRef dispatchInput(CGEventTapProxy proxy, CGEventType type, CGEvent
     bool repeat = !mouse && CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat);
     uint32_t flags = CGEventGetFlags(event) & 0x1e0000;
     if (tap->handler(tap->state, key, down, repeat, flags)) return NULL;
+    // Caps is a layer key, so its lock flag must not change unmapped letters.
+    if (!mouse) CGEventSetFlags(event, CGEventGetFlags(event) & ~kCGEventFlagMaskAlphaShift);
     return event;
 }
 

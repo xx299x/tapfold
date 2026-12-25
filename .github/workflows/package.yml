@@ -121,7 +121,7 @@ jobs:
           retention-days: 7
 
   macos:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 40
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"

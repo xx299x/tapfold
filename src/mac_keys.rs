@@ -131,6 +131,7 @@ pub fn chord(value: &str) -> Option<(u16, u32)> {
         "switch-windows" | "A-tab" => "M-tab",
         "toggle-max" | "M-up" => "C-M-f",
         "M-down" => "M-m",
+        "notify-open" => "Fn-n",
         "M-left" | "M-rght" => {
             if value == "M-left" {
                 "Fn-C-left"
@@ -168,6 +169,9 @@ pub fn chord(value: &str) -> Option<(u16, u32)> {
             key = Some(code(word)?);
         }
     } else {
+        if value == "-" {
+            return Some((code("-")?, 0));
+        }
         let mut rest = spec;
         while let Some((prefix, tail)) = rest.split_once('-') {
             flags |= match prefix {
@@ -250,6 +254,10 @@ impl Layers {
                 self.swallowed.insert(k);
                 return Consume;
             }
+            if modifier(k) != 0 && !p.get(*i, k).is_empty() {
+                self.swallowed.insert(k);
+                return Emit(*i, p.get(*i, k).into());
+            }
             let layer = MODIFIERS
                 .iter()
                 .filter(|(_, _, sides)| flags & modifier(sides[0]) != 0)
@@ -316,6 +324,24 @@ mod tests {
             Action::Emit(p.find("spc+shift").unwrap(), "S-left".into())
         );
         assert_eq!(key("esc", true, modifier("lctl")), Action::Stop);
+    }
+    #[test]
+    fn mac_default_keyboard_outputs_are_known() {
+        let p = Profile::preset(true);
+        for layer in 0..p.count() {
+            for value in p.map(layer).values() {
+                if matches!(
+                    value.as_str(),
+                    "window-add" | "mute" | "volu" | "vold" | "pp"
+                ) || value.starts_with("mouse-")
+                    || value.starts_with("click-")
+                    || value.starts_with("scroll-")
+                {
+                    continue;
+                }
+                assert!(chord(value).is_some(), "missing macOS action {value}");
+            }
+        }
     }
     #[test]
     fn mac_chords_and_apps() {

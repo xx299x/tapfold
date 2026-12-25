@@ -37,7 +37,11 @@ impl Studio {
                 ui.text(if self.engine.is_some() {
                     "映射已启动。点击下面的输入框开始练习；要停止，点击「暂停」。"
                 } else {
-                    "点击右侧「启用键盘」。Linux 如提示授权，请按系统提示操作。"
+                    match std::env::consts::OS {
+                        "macos" => "先在系统设置的「隐私与安全性 → 辅助功能」中允许 Tapfold，重新打开后点击「启用键盘」。",
+                        "windows" => "点击右侧「启用键盘」，先在普通权限的文本编辑器里试用。",
+                        _ => "点击右侧「启用键盘」。如提示授权，请按系统提示操作。",
+                    }
                 }).w_fill();
                 ui.text("先关闭其他键盘映射服务。紧急停止：左 Ctrl + 空格 + Esc。")
                     .text_sm().muted().w_fill();
@@ -59,14 +63,18 @@ impl Studio {
                 ui.heading("03  给一个常用窗口设快捷键");
                 ui.text("先切到想收藏的应用，按住空格再按 F1；在弹出的确认框中，把它绑定到空格 + 1。下次就用这个组合唤起它。")
                     .w_fill();
-                ui.text("GNOME 用户先在设置里安装窗口组件并注销重登。也可在「窗口管理」直接添加，练习不依赖窗口组件。")
+                ui.text(match std::env::consts::OS {
+                    "linux" => "GNOME 用户先在设置里安装窗口组件并注销重登。也可在「窗口管理」直接添加，练习不依赖窗口组件。",
+                    "macos" => "功能键可能需要同时按 Fn。也可以在「窗口管理」直接添加。",
+                    _ => "也可以在「窗口管理」直接添加。",
+                })
                     .text_sm().muted().w_fill();
                 if ui.button("打开窗口管理").outline().clicked() {
                     self.page = 5;
                 }
             });
             self.default_overview(ui);
-            ui.text("没有效果？检查是否已启用、是否按住空格后再按字母；Linux 检查设备授权，Windows 先在普通权限的文本编辑器测试。")
+            ui.text("没有效果？检查是否已启用，先按住空格再按字母。")
                 .muted().w_fill();
         });
     }

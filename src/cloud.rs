@@ -652,6 +652,31 @@ mod tests {
     }
 
     #[test]
+    fn copying_checks_the_selected_platform_before_replacing_anything() -> Result<()> {
+        let local = State::default();
+        for (from, _) in crate::profile::sources() {
+            let mut data = doc(&local.profile);
+            let file = format!("tapfold-{from}.json");
+            let mut foreign = json!(Profile::preset(false));
+            foreign["platform"] = json!(from);
+            data["files"][&file] = json!({"content":foreign.to_string()});
+            let mut mismatch = data.clone();
+            mismatch["files"][&file] = json!({"content":json!(local.profile).to_string()});
+            let (url, task) = server(vec![mismatch, data]);
+            let api = Api::new(&url, "mock");
+            assert!(api.sync(Job::CopyKeys(from), &local, ID).is_err());
+            let Reply::Downloaded(_, p, baseline) = api.sync(Job::CopyKeys(from), &local, ID)?
+            else {
+                panic!()
+            };
+            assert!(baseline.copying);
+            assert_eq!(p, Profile::preset(false));
+            assert!(task.join().unwrap().iter().all(|r| r.0.starts_with("get ")));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn cross_system_copy_rekeys_app_slots_and_keeps_local_devices() -> Result<()> {
         let mut local = State::default();
         let key = "a".repeat(32);

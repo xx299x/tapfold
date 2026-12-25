@@ -29,13 +29,13 @@ fn shortcut_summary(slots: &[String]) -> String {
     let summary = if slots.len() == 1 {
         key
     } else {
-        format!("{key}  +{}", slots.len() - 1)
+        format!("{key} 等 {} 个", slots.len())
     };
     if summary
         .chars()
         .map(|c| if c.is_ascii() { 1 } else { 2 })
         .sum::<usize>()
-        <= 14
+        <= 16
     {
         summary
     } else {
@@ -911,7 +911,7 @@ mod tests {
             "Super + Shift + F12",
         ]
         .map(String::from);
-        assert_eq!(shortcut_summary(&slots), "Space+3  +3");
+        assert_eq!(shortcut_summary(&slots), "Space+3 等 4 个");
         assert_eq!(shortcut_summary(&slots[..1]), "Space+3");
         assert_eq!(shortcut_summary(&[]), "设置快捷键");
         assert_eq!(

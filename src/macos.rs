@@ -25,7 +25,7 @@ unsafe extern "C" {
     fn tf_pointer(kind: i32, x: i32, y: i32);
     fn tf_media(code: i32);
     fn tf_apps(focused: bool, full: bool) -> *mut c_char;
-    fn tf_free(s: *mut c_char);
+    fn tf_free(s: *mut c_void);
     fn tf_activate(path: *const c_char, mode: i32, title: *const c_char, id: *const c_char)
     -> bool;
     fn tf_icon(path: *const c_char, len: *mut usize) -> *mut u8;
@@ -96,8 +96,7 @@ extern "C" fn input(data: *mut c_void, code: u16, down: bool, repeat: bool, flag
                             .and_then(|id| kb.state.favorites.get(id))
                             .map(|f| crate::applications::Local::App(f.target.clone()))
                     };
-                    // Prompt via a separate process so the single-instance handoff
-                    // reaches the running editor and window APIs run on the main thread.
+                    // Do not block the event tap on a window API or local command.
                     if let Some(cmd) = cmd {
                         let _ =
                             thread::Builder::new().spawn(move || crate::backend::run_target(&cmd));
@@ -205,7 +204,7 @@ fn apps(focused: bool, full: bool) -> Result<Vec<Window>> {
     let ptr = NonNull::new(unsafe { tf_apps(focused, full) }).context("无法读取运行中的应用")?;
     let list =
         unsafe { serde_json::from_slice::<Vec<Window>>(CStr::from_ptr(ptr.as_ptr()).to_bytes()) };
-    unsafe { tf_free(ptr.as_ptr()) };
+    unsafe { tf_free(ptr.as_ptr().cast()) };
     Ok(list?
         .into_iter()
         .filter(|w| mac_keys::app_path(&w.desktop))

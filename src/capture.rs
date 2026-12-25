@@ -53,10 +53,12 @@ pub(crate) fn resolve(keys: &[String], layout: &[String]) -> Result<String> {
 
 #[derive(Default)]
 struct Chord {
+    #[cfg(any(not(target_os = "macos"), test))]
     held: Vec<String>,
     keys: Vec<String>,
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 impl Chord {
     fn change(&mut self, key: &str, down: bool) -> bool {
         if down {

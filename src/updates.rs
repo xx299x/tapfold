@@ -91,6 +91,10 @@ impl Updates {
     }
 
     pub(super) fn settings(&mut self, ui: &mut Ui<'_>, auto: &mut bool, can_install: bool) {
+        if cfg!(target_os = "macos") {
+            ui.text("macOS 预览版请从 GitHub 手动更新。").muted();
+            return;
+        }
         ui.card().w_fill().p(18).gap(12).children(|ui|{
             ui.row().w_fill().gap(12).items_center().children(|ui|{
                 ui.heading("软件更新");

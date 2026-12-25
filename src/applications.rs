@@ -50,6 +50,7 @@ impl Mode {
 
 // Front to back, as returned by the desktop. Rotating the least recently
 // used match to the front reaches every window even after a manual switch.
+#[cfg(any(not(target_os = "macos"), test))]
 #[derive(Debug, PartialEq, Eq)]
 pub enum Recall<T> {
     Raise(T),
@@ -57,6 +58,7 @@ pub enum Recall<T> {
     Keep,
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 pub fn choose<T: Copy + Eq>(
     order: &[T],
     current: Option<T>,

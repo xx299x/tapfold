@@ -899,11 +899,7 @@ impl Studio {
                 .text_sm();
         });
         self.game_settings(ui);
-        #[cfg(target_os = "macos")]
-        ui.text("macOS 预览版请从 GitHub 手动更新。").muted();
-        #[cfg(not(target_os = "macos"))]
         let can_install = !self.dirty() && self.sync.task.is_none();
-        #[cfg(not(target_os = "macos"))]
         self.updates
             .settings(ui, &mut self.draft.auto_update, can_install);
         ui.heading("键盘与长按");

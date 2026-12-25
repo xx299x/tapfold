@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [使用手册](guide.md) · [推荐键位](shortcuts.md)
 
-Tapfold 提供 JSON 输出的命令行，适合由你使用的本机 AI 助手读取和配置。Tapfold 自身不内置模型，不需要 AI 密钥，也不会自动上传配置。先安装 Tapfold，并确保助手能运行 `tapfold --help`；Windows 如果找不到命令，请提供安装目录中的 `tapfold.exe` 完整路径。
+Tapfold 提供 JSON 输出的命令行，适合由你使用的本机 AI 助手读取和配置。Tapfold 自身不内置模型，不需要 AI 密钥，也不会自动上传配置。先安装 Tapfold，并确保助手能运行 `tapfold --help`；Windows 如果找不到命令，请提供安装目录中的 `tapfold.exe` 完整路径。macOS 可使用 `/Applications/Tapfold.app/Contents/MacOS/tapfold`。
 
 ## 直接复制这段
 
@@ -21,7 +21,7 @@ Tapfold 提供 JSON 输出的命令行，适合由你使用的本机 AI 助手�
    不覆盖已有备份。含 local 或窗口收藏的键位要单独指出；
    未经明确同意，不替换它们，不读取或发送令牌和命令正文。
 6. 应用和窗口先用 window list / window favorites 查询实际编号。
-   Windows EXE 路径和 Linux desktop ID 先核实，不编造。
+   Windows EXE 路径、Linux desktop ID 和 macOS .app 路径先核实，不编造。
 7. 修改后运行 tapfold config check，读取结果，失败时停止并报告。
    告诉我改了什么、怎样在界面重新启用、怎样暂停和撤回本次改动。
 8. 不自动开启同步、自启动或更新，不执行本机脚本。
