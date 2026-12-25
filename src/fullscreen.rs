@@ -303,8 +303,13 @@ mod tests {
     #[test]
     fn foreground_game_and_full_monitor_are_both_required() {
         let s = Settings::default();
-        assert!(s.matches(&["CS2.EXE".into()]));
-        assert!(!s.matches(&["notcs2.exe".into()]));
+        let game = if cfg!(target_os = "macos") {
+            "MINECRAFT"
+        } else {
+            "CS2.EXE"
+        };
+        assert!(s.matches(&[game.into()]));
+        assert!(!s.matches(&[format!("not{game}")]));
         assert!(!s.matches(&["browser.exe".into()]));
         assert!(!s.matches(&[]));
         let m = [-1920, 0, 0, 1080];
