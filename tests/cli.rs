@@ -29,6 +29,51 @@ fn run(home: &Path, args: &[&str], data: &str, ok: bool) -> Value {
 }
 
 #[test]
+fn default_keyboard_preview_reset_and_restore_keep_local_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let call = |args: &[&str], ok| run(dir.path(), args, "", ok);
+    let recommended = call(&["config", "default"], true);
+    assert_eq!(call(&["status"], true)["configured"], false);
+    call(&["layer", "add", "menu", "我的键位"], true);
+    run(
+        dir.path(),
+        &["bind", "base", "f8", "--command", "-"],
+        "echo local-only",
+        true,
+    );
+    call(&["bind", "spc", "1", "--app", "notes.desktop"], true);
+    call(&["mouse", "bind", "base", "Side", "Ctrl+C", "tap"], true);
+    call(&["pad", "starter"], true);
+    call(&["update", "auto", "on"], true);
+    let original = call(&["config", "get"], true);
+    let favorites = call(&["window", "favorites"], true);
+    let file = dir.path().join("tapfold/linux.json");
+    let disk = std::fs::read(&file).unwrap();
+    call(&["config", "reset"], false);
+    assert_eq!(std::fs::read(&file).unwrap(), disk);
+    call(&["config", "reset", "--apply"], true);
+    let reset = call(&["config", "get"], true);
+    assert_eq!(reset["layers"], recommended["layers"]);
+    assert_eq!(reset["space"], recommended["space"]);
+    assert_eq!(reset["controls"], original["controls"]);
+    assert_eq!(reset["windows"], original["windows"]);
+    assert_eq!(call(&["status"], true)["local_commands"], 0);
+    assert_eq!(call(&["update", "status"], true)["auto"], true);
+    assert_eq!(
+        call(&["window", "favorites"], true)["favorites"][0]["id"],
+        favorites["favorites"][0]["id"]
+    );
+    call(&["config", "restore"], true);
+    assert_eq!(call(&["config", "get"], true), original);
+    assert_eq!(call(&["status"], true)["local_commands"], 1);
+    assert!(
+        std::fs::read_to_string(file)
+            .unwrap()
+            .contains("echo local-only")
+    );
+}
+
+#[test]
 fn commands_layers_and_portable_profile() {
     let dir = tempfile::tempdir().unwrap();
     let call = |args: &[&str], stdin: &str, ok| run(dir.path(), args, stdin, ok);

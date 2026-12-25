@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Tapfold，让键盘适应你的习惯。轻按如常，长按展开：文字编辑、窗口切换、鼠标和手柄映射，支持 Windows 与 Linux。">
+  <meta name="theme-color" content="#f6f5f0">
+  <meta property="og:title" content="Tapfold · 轻按如常，长按展开">
+  <meta property="og:description" content="把方向键、常用应用和工作流，折叠进触手可及的键位。Windows / Linux 桌面键盘工具。">
+  <title>Tapfold · 轻按如常，长按展开</title>
+  <link rel="icon" type="image/png" href="assets/tapfold.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到主要内容</a>
+  <header class="nav-wrap">
+    <nav class="nav shell" aria-label="主导航">
+      <a class="brand" href="#" aria-label="Tapfold 首页"><img src="assets/tapfold.png" width="32" height="32" alt="">tapfold</a>
+      <div class="nav-links"><a href="#features">能做什么</a><a href="#keymap">推荐键位</a><a href="#start">一分钟上手</a><a href="#ai">用 AI 配置 <span>↗</span></a></div>
+      <a class="nav-source" href="https://github.com/xx299x/tapfold" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="hero shell">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="status-dot"></span> 为 Windows 与 Linux 桌面而生</p>
+        <h1>让双手，<br>留在<span class="hand-drawn">心流里<svg viewBox="0 0 300 18" aria-hidden="true"><path d="M4 12Q130 0 294 9M40 16Q160 5 273 13"/></svg></span>。</h1>
+        <p class="hero-description">轻按如常，长按展开。<br>把光标、窗口和常用操作，折叠进触手可及的键位。</p>
+        <div class="download-buttons">
+          <a class="button dark" href="https://github.com/xx299x/tapfold/releases/latest/download/Tapfold-windows-x64-setup.exe"><span class="windows-mark" aria-hidden="true">⊞</span> 下载 Windows 版 <span aria-hidden="true">↓</span></a>
+          <a class="button light" href="https://github.com/xx299x/tapfold/releases/latest/download/Tapfold-linux-amd64.deb">Linux .deb <span aria-hidden="true">↓</span></a>
+        </div>
+        <p class="download-note">x64 架构 · Linux 需 glibc ≥ 2.39<br><a href="https://github.com/xx299x/tapfold/releases/latest">版本说明与校验文件 ↗</a></p>
+        <a class="text-link hero-link" href="#playground">先在网页里试一下 <span>↘</span></a>
+      </div>
+      <div class="hero-play" id="playground">
+        <div class="play-topline"><span><span class="status-dot"></span> THE LITTLE KEYBOARD LAB</span><span>01 / 03</span></div>
+        <div class="demo-tabs" role="group" aria-label="选择演示键层"><button type="button" data-mode="space" aria-pressed="true">按住空格</button><button type="button" data-mode="caps" aria-pressed="false">按住 Caps</button><button type="button" data-mode="plain" aria-pressed="false">轻按如常</button></div>
+        <div class="demo-editor" tabindex="0" role="group" aria-label="键盘演示区，按 S 或 F 移动模拟光标">
+          <div class="editor-dots" aria-hidden="true"><i></i><i></i><i></i><span>一小步，少一次伸手。</span></div>
+          <p id="demo-text"></p>
+          <div class="demo-feedback" id="demo-feedback" aria-live="polite">点一下 S / F，看看光标怎么走。</div>
+        </div>
+        <div class="keyboard" id="keyboard" aria-label="可点击的演示键盘"></div>
+        <div class="play-caption"><span id="mode-caption">空格按住，S 向左，F 向右。</span><span>网页模拟演示</span></div>
+      </div>
+    </section>
+    <div class="principles shell"><span>一颗按键，多一层可能。</span><div>可视化配置 <i>＋</i> 内置 Kanata <i>＋</i> 本机优先 <i>＋</i> AI 友好命令行</div></div>
+
+    <section class="section shell" id="features">
+      <div class="section-heading"><p class="eyebrow">LESS REACHING, MORE DOING</p><h2>少一点来回，<br>多一点顺手。</h2><p>不用重新学习整把键盘。<br>从一组方向键开始，再慢慢长成你的习惯。</p></div>
+      <div class="features-grid">
+        <article class="feature text-feature"><div class="feature-number">01 / 文字编辑</div><h3>光标，就在指尖。</h3><p>按住空格，E / S / D / F 变成方向键。移动、选区、复制和粘贴，双手留在主键区。</p><div class="arrow-cluster" aria-hidden="true"><kbd>E<span>↑</span></kbd><div><kbd>S<span>←</span></kbd><kbd>D<span>↓</span></kbd><kbd>F<span>→</span></kbd></div></div><span class="feature-foot">松开空格，继续打字。</span></article>
+        <article class="feature screenshot-feature"><div class="feature-number">02 / 窗口管理</div><h3>常用应用，一按就到。</h3><p>收藏一个窗口，给它一个顺手的组合键。唤起、轮换、再按最小化，都由你决定。</p><img src="assets/favorites.png" alt="Tapfold 窗口收藏界面，可选择应用及唤起方式" loading="lazy" width="1180" height="760"></article>
+        <article class="feature device-feature"><div class="feature-number">03 / 不止键盘</div><h3>让每个按键，各尽其用。</h3><p>鼠标侧键可以复制，手柄摇杆可以翻页。键盘、鼠标和手柄分别启停，各有自己的节奏。</p><div class="device-art" aria-hidden="true"><div class="mouse-art"><i></i><b></b><span>复制</span></div><div class="pad-art"><span>＋</span><div><i>Y</i><i>X</i><i>B</i><i>A</i></div></div></div><span class="feature-foot">设备未连接时，也能先编辑方案。</span></article>
+        <article class="feature custom-feature"><div class="feature-number">04 / 随你展开</div><h3>有自己的习惯？<br>就用自己的。</h3><p>点一下键帽，录入快捷键；或者让 AI 通过命令行帮助配置。你的脚本和窗口标题保留在本机。</p><img src="assets/keyboard.png" alt="Tapfold 可视化键盘编辑器" loading="lazy" width="1180" height="760"><a href="#ai" class="text-link">从一句需求开始 <span>↗</span></a></article>
+      </div>
+    </section>
+
+    <section class="keymap-section" id="keymap"><div class="shell section">
+      <div class="section-heading horizontal"><div><p class="eyebrow">A GOOD PLACE TO START</p><h2>好用的键位，先替你想好。</h2></div><p>从默认推荐开始，随时修改。<br>老用户可在设置中预览并恢复默认。</p></div>
+      <div class="keymap-layout"><div class="keymap-tabs" role="tablist" aria-label="推荐键位分类"><button id="tab-edit" role="tab" type="button" data-group="edit" aria-selected="true" aria-controls="keymap-panel">01 <span>文字编辑</span> ↗</button><button id="tab-select" role="tab" type="button" data-group="select" aria-selected="false" aria-controls="keymap-panel" tabindex="-1">02 <span>文字选区</span> ↗</button><button id="tab-browser" role="tab" type="button" data-group="browser" aria-selected="false" aria-controls="keymap-panel" tabindex="-1">03 <span>浏览器</span> ↗</button><button id="tab-develop" role="tab" type="button" data-group="develop" aria-selected="false" aria-controls="keymap-panel" tabindex="-1">04 <span>开发工具</span> ↗</button><button id="tab-window" role="tab" type="button" data-group="window" aria-selected="false" aria-controls="keymap-panel" tabindex="-1">05 <span>窗口与指针</span> ↗</button></div>
+        <div class="keymap-panel" id="keymap-panel" role="tabpanel" aria-labelledby="tab-edit" tabindex="0"><div class="keymap-panel-head"><span id="keymap-trigger">按住空格</span><span id="keymap-hint">轻按仍然输入空格</span></div><div id="keymap-bindings" class="keymap-bindings"></div><p class="keymap-note">组合层先按住触发键，再按修饰键。目标应用需支持相应快捷键；开发工具以 VS Code 默认键位为例。</p></div>
+      </div>
+      <a class="text-link keymap-manual" href="https://github.com/xx299x/tapfold/blob/main/docs/shortcuts.md">查看完整推荐键位表 <span>↗</span></a>
+    </div></section>
+
+    <section class="section shell getting-started" id="start"><div class="section-heading"><p class="eyebrow">YOUR FIRST MINUTE</p><h2>先试一次，<br>就知道怎么用。</h2></div><div class="steps"><article><span>01</span><h3>安装，选默认推荐</h3><p>打开 Tapfold，保留默认 200 ms 长按时间，保存。此时还没有接管键盘。</p></article><article><span>02</span><h3>启用，移动一下光标</h3><p>点「启用键盘」，在练习框中按住空格再按 S / F。松开后正常打字。</p></article><article><span>03</span><h3>收藏一个常用窗口</h3><p>切到常用应用，按空格 + F1，绑定到空格 + 1。下次，一按就到。</p></article></div><aside class="safety-note"><span aria-hidden="true">↳</span><p>随时点「暂停」恢复正常输入。紧急停止：<kbd>左 Ctrl</kbd> + <kbd>空格</kbd> + <kbd>Esc</kbd>。<br>GNOME 窗口管理需安装随附组件并注销重登；键盘映射可先单独使用。</p></aside></section>
+
+    <section class="ai-section shell" id="ai"><div class="ai-copy"><p class="eyebrow">YOUR HABITS, IN YOUR WORDS</p><h2>配置键盘，<br>也可以用人话。</h2><p>把需求交给能运行本机命令的 AI 助手。<br>先看现有键位，再确认改动，不用从零手写配置。</p><a class="text-link" href="https://github.com/xx299x/tapfold/blob/main/docs/ai-configuration.md">完整 AI 配置指南 <span>↗</span></a><span class="ai-small">Tapfold 不内置 AI，也不会自动向模型发送配置。</span></div><div class="prompt-card"><div class="prompt-top"><span>给 AI 助手的第一条消息</span><button class="copy-button" type="button" id="copy-prompt">复制提示词 <span aria-hidden="true">↗</span></button></div><p id="ai-prompt">请帮我配置 Tapfold。先运行 tapfold --help、tapfold status、tapfold layer list 和 tapfold actions，了解本机版本与现有键位。我的需求是：【填写常用应用和操作】。先给出修改前后的键位表，说明冲突并等我确认；优先用 tapfold bind 逐项修改，不覆盖其他键位。不要猜测应用路径、窗口编号或 AI 软件的快捷键。修改前导出 config get 备份，完成后运行 config check，告诉我怎样启用、暂停与撤回。不要自行开启同步、自启动或执行本机脚本。</p><div class="prompt-bottom"><span class="status-dot"></span> 先预览 · 再确认 · 可撤回</div><p class="copy-status" id="copy-status" role="status"></p></div></section>
+
+    <section class="section shell faq-section" id="faq"><div class="section-heading"><p class="eyebrow">A FEW GOOD QUESTIONS</p><h2>开始之前，<br>你可能想知道。</h2></div><div class="faq-list"><details><summary>空格还可以正常打字吗？<span>＋</span></summary><p>可以。轻按仍然输入空格，按住后再按其他键才使用空格层。轻按 Caps Lock 默认输出 Esc，可在基础层修改。误触时可在设置中增加长按时间。</p></details><details><summary>为什么保存了，快捷键还没生效？<span>＋</span></summary><p>保存和启用是两个步骤。保存只更新配置，还需要点击「启用键盘」。Linux 根据提示完成设备授权；Windows 请先在普通权限的编辑器里测试，并退出其他键盘映射服务。</p></details><details><summary>升级后，怎么获得新的推荐快捷键？<span>＋</span></summary><p>升级会保留原配置。在「设置 → 默认推荐键位」预览并确认恢复。此操作会替换键盘层和自定义键位，保留收藏、鼠标与手柄设置。原方案及本机命令有一份备份，可在设置中恢复。</p></details><details><summary>支持 macOS 或其他 Linux 桌面吗？<span>＋</span></summary><p>目前提供 Windows x64 和 Debian / Ubuntu 系 Linux x64 安装包，没有 macOS 版本。Linux 安装包需要 glibc ≥ 2.39；窗口管理以 GNOME 组件集成为主，其他桌面功能有差异，请查阅使用手册。</p></details><details><summary>需要联网或配置 AI 密钥吗？<span>＋</span></summary><p>日常映射在本机工作，不需要账号或 AI 密钥。GitHub Gist 同步由你手动操作，自动更新可选开启。AI 配置是把提示词交给你自己使用的助手，Tapfold 不提供内置模型服务。</p></details><details><summary>玩游戏时怎么办？怎么退出？<span>＋</span></summary><p>可随时在应用或托盘中暂停。名单内的前台全屏游戏支持自动暂停。关闭窗口在有托盘时会继续运行，选择「退出 Tapfold」才会停止全部映射。紧急退出 Kanata：左 Ctrl + 空格 + Esc。</p></details></div></section>
+    <section class="final-cta shell"><div><p class="eyebrow">MAKE ROOM FOR YOUR FLOW</p><h2>下一次伸手之前，<br>先试试按住空格。</h2></div><a class="button dark" href="https://github.com/xx299x/tapfold/releases/latest">开始使用 Tapfold <span>↗</span></a></section>
+  </main>
+  <footer class="footer shell"><a class="brand" href="#"><img src="assets/tapfold.png" width="28" height="28" alt="">tapfold</a><span>轻按如常，长按展开。</span><div><a href="https://github.com/xx299x/tapfold/blob/main/docs/guide.md">使用手册</a><a href="https://github.com/xx299x/tapfold/issues">反馈问题 ↗</a><a href="https://github.com/xx299x/tapfold">源代码 ↗</a></div><span class="footer-credit">Built with Rust &amp; Kanata.</span></footer>
+</body>
+</html>

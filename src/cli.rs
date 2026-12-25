@@ -28,6 +28,8 @@ const HELP: &str = r#"Tapfold
   tapfold status                       查看本机配置与同步状态
   tapfold actions                      列出按键和常用动作
   tapfold config get                   导出可同步的 JSON
+  tapfold config default               预览当前系统的默认推荐方案，不写入
+  tapfold config reset --apply         恢复默认键盘键位，保留收藏和设备映射，可 restore 撤回
   tapfold config check [FILE|-]        校验方案，省略文件时检查本机
   tapfold config apply FILE|-          校验并替换方案，保留备份
   tapfold config restore               恢复上次替换前的方案
@@ -306,6 +308,11 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
             );
         }
         ["config", "get"] => return Ok(serde_json::to_value(&s.profile)?),
+        ["config", "default"] => return Ok(serde_json::to_value(Profile::preset(true))?),
+        ["config", "reset", "--apply"] => s.reset_keyboard(),
+        ["config", "reset"] => bail!(
+            "先用 config default 预览；确认后使用 config reset --apply，可用 config restore 撤回"
+        ),
         ["config", "check"] | ["config", "check", _] => {
             if let Some(file) = args.get(2) {
                 s.replace(input(file)?, false);

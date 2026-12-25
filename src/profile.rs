@@ -360,6 +360,73 @@ impl Profile {
             for (k, v) in shortcuts {
                 p.set(1, k, v);
             }
+            for (key, act) in [
+                ("q", "C-a"),
+                ("h", "C-f"),
+                ("n", "C-s"),
+                ("y", "shortcut:Ctrl+Shift+Z"),
+                (",", "pgup"),
+                (".", "pgdn"),
+            ] {
+                p.set(0, key, act);
+            }
+            for (trigger, name, bindings) in [
+                (
+                    "spc+shift",
+                    "文字选区",
+                    &[
+                        ("e", "S-up"),
+                        ("s", "S-left"),
+                        ("d", "S-down"),
+                        ("f", "S-rght"),
+                        ("a", "shortcut:Ctrl+Shift+Left"),
+                        ("g", "shortcut:Ctrl+Shift+Right"),
+                        ("p", "S-home"),
+                        (";", "S-end"),
+                        (",", "shortcut:Shift+PageUp"),
+                        (".", "shortcut:Shift+PageDown"),
+                    ][..],
+                ),
+                (
+                    "caps+shift",
+                    "浏览器",
+                    &[
+                        ("t", "shortcut:Ctrl+T"),
+                        ("r", "shortcut:Ctrl+Shift+T"),
+                        ("w", "C-w"),
+                        ("h", "C-S-tab"),
+                        ("l", "C-tab"),
+                        ("a", "shortcut:Alt+Left"),
+                        ("g", "shortcut:Alt+Right"),
+                        ("f", "C-f"),
+                        ("d", "shortcut:Ctrl+L"),
+                        ("e", "shortcut:Ctrl+R"),
+                        ("b", "shortcut:Ctrl+D"),
+                        ("j", "shortcut:Ctrl+-"),
+                        ("k", "shortcut:Ctrl+0"),
+                        ("u", "shortcut:Ctrl+="),
+                    ][..],
+                ),
+                (
+                    "caps+alt",
+                    "开发工具",
+                    &[
+                        ("p", "shortcut:Ctrl+Shift+P"),
+                        ("f", "shortcut:Ctrl+P"),
+                        ("s", "shortcut:Ctrl+Shift+F"),
+                        ("b", "shortcut:Ctrl+B"),
+                        ("j", "shortcut:Ctrl+J"),
+                        ("k", "shortcut:Ctrl+Grave"),
+                        ("e", "shortcut:Ctrl+Shift+E"),
+                        ("g", "shortcut:Ctrl+Shift+G"),
+                    ][..],
+                ),
+            ] {
+                let i = p.add(trigger, name).expect("valid built-in combination");
+                for &(key, action) in bindings {
+                    p.set(i, key, action);
+                }
+            }
         }
         p
     }
@@ -726,6 +793,15 @@ pub fn root() -> Result<PathBuf> {
 }
 
 impl State {
+    /// Reset keyboard mappings while keeping device mappings and app favorites.
+    /// replace() retains a recoverable copy, including local command bodies.
+    pub fn reset_keyboard(&mut self) {
+        let mut p = Profile::preset(true);
+        p.controls = self.profile.controls.clone();
+        p.windows = self.profile.windows.clone();
+        self.replace(p, false);
+    }
+
     pub fn bind(&mut self, i: usize, key: &str, action: &str, command: Option<&str>) {
         let slot = format!("{}:{key}", self.profile.trigger(i));
         if let Some(cmd) = command {

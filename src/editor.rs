@@ -1370,7 +1370,9 @@ mod tests {
         let mut p = crate::profile::Profile::preset(true);
         p.add("menu", "通讯").unwrap();
         for (key, name) in p.combinations().collect::<Vec<_>>() {
-            p.add(key, name).unwrap();
+            if p.find(key).is_none() {
+                p.add(key, name).unwrap();
+            }
         }
         assert!(p.find("spc+alt").is_some());
         assert!(p.find("menu+ctrl").is_some());

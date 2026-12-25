@@ -804,7 +804,10 @@ fn application_targets_and_composite_layers() -> Result<()> {
     let mut s = State::default();
     s.profile.caps_ms = Some(120);
     for (trigger, title) in s.profile.combinations().collect::<Vec<_>>() {
-        let i = s.profile.add(trigger, title)?;
+        let i = match s.profile.find(trigger) {
+            Some(i) => i,
+            None => s.profile.add(trigger, title)?,
+        };
         let app = Target {
             desktop: "demo.desktop".into(),
             class: "LocalDemo".into(),

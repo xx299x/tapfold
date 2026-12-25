@@ -1,5 +1,7 @@
 #[path = "editor.rs"]
 mod editor;
+#[path = "getting_started.rs"]
+mod getting_started;
 #[path = "tray.rs"]
 pub(crate) mod tray;
 #[path = "updates.rs"]
@@ -55,6 +57,7 @@ pub struct Studio {
     layout: Config,
     onboarding: Option<usize>,
     preset: usize,
+    learn: getting_started::Learn,
     page: usize,
     edit: editor::Editor,
     windows: window_panel::Panel,
@@ -118,6 +121,7 @@ impl Studio {
             layout,
             onboarding,
             preset: 0,
+            learn: Default::default(),
             page: 0,
             edit: Default::default(),
             windows: Default::default(),
@@ -494,6 +498,9 @@ impl Studio {
             ui.text(description).muted().text_sm();
             ui.spacer();
             if idx == 0 {
+                if ui.button("使用指南").small().ghost().clicked() {
+                    self.page = 6;
+                }
                 self.search_bindings(ui);
             }
             ui.text(if self.game.held & bit != 0 {
@@ -539,7 +546,7 @@ impl Studio {
     }
     fn wizard_body(&mut self, ui: &mut Ui<'_>, step: usize, t: cpui::Theme) {
         ui.row().w_fill().items_center().gap(12).children(|ui| {
-            for (i, title) in ["选方案", "确认设置"].iter().enumerate() {
+            for (i, title) in ["选方案", "保存设置", "动手试用"].iter().enumerate() {
                 ui.text(format_args!("0{}   {title}", i + 1))
                     .font_semibold()
                     .text_color(if step >= i {
@@ -547,7 +554,7 @@ impl Studio {
                     } else {
                         t.muted_foreground
                     });
-                if i != 1 {
+                if i != 2 {
                     ui.row()
                         .w_fill()
                         .h(2)
@@ -603,8 +610,12 @@ impl Studio {
                     });
                 ui.heading("从一套键位开始");
                 for (i, label, detail) in [
-                    (0, "日常办公", "光标、选区、窗口与反引号指针层"),
-                    (1, "精简导航", "只映射 E、S、D、F 四个方向键"),
+                    (
+                        0,
+                        "默认推荐",
+                        "文字编辑、选区、浏览器、开发工具、窗口和指针",
+                    ),
+                    (1, "精简导航", "先学四个方向键，之后可恢复默认推荐"),
                 ] {
                     ui.row().w_fill().items_center().gap(20).children(|ui| {
                         if ui.radio(&mut self.preset, i, label).changed() {
@@ -613,16 +624,16 @@ impl Studio {
                         ui.text(detail).muted();
                     });
                 }
-                ui.text("两种方案都将 Caps Lock 轻按设为 Esc。稍后可编辑键位，或从 Gist 恢复。")
+                ui.text("轻按空格仍是空格，轻按 Caps Lock 为 Esc。默认推荐里的组合键可逐步学习，不必一次记住。")
                     .text_sm()
                     .muted();
             }
             _ => {
-                ui.title("准备好试一试了");
+                ui.title("先保存，再练习一个动作");
                 ui.text(format_args!(
                     "{}   ·   {SYSTEM}   ·   空格层 {} 项   ·   Caps 层 {} 项",
                     if self.preset == 0 {
-                        "日常办公"
+                        "默认推荐"
                     } else {
                         "精简导航"
                     },
@@ -634,15 +645,19 @@ impl Studio {
                     ui.select(&mut self.draft.profile.hold_ms, &DELAYS).w(200);
                 });
                 ui.card().w_fill().gap(10).children(|ui| {
-                    ui.heading("先保存，再启用");
-                    ui.text("自动识别键盘，无需选择型号。完成后点击「启用键盘」才会接管输入。")
+                    ui.heading("接下来只做三件事");
+                    ui.text("1. 保存设置。此时键盘还没有启用，正常输入不受影响。")
+                        .w_fill();
+                    ui.text("2. 点击「启用键盘」，在练习框里试试空格 + S / F 移动光标。")
+                        .w_fill();
+                    ui.text("3. 松开空格继续输入。熟悉后再收藏一个常用窗口。")
                         .w_fill();
                     ui.text(
                         "紧急退出请同时按左 Ctrl + 空格 + Esc。有托盘时关闭窗口会继续运行，选择托盘里的「退出 Tapfold」会停止映射。",
                     )
                     .w_fill();
                 });
-                ui.text("按住 Space 再按 F1，确认收藏前台窗口。可当场录入快捷键，也可稍后在「窗口管理」设置。").w_fill();
+                ui.text("容易误触？先用默认 200 ms，之后可在设置中调至 250 ms。请先退出其他键盘映射程序。").w_fill();
                 ui.text("所有设置默认保存在本机。云同步可在完成引导后自行开启。")
                     .muted();
             }
@@ -667,7 +682,10 @@ impl Studio {
                 }
             } else if ui.button("保存并进入 Tapfold").primary().clicked() {
                 let result = self.save();
-                self.report(result, "已完成设置。点击按键编辑映射，准备好后再启用键盘。");
+                if result.is_ok() {
+                    self.page = 6;
+                }
+                self.report(result, "设置已保存，键盘尚未启用。跟着下面的步骤试一次。");
             }
         });
     }
@@ -839,6 +857,7 @@ impl Studio {
 
     fn settings(&mut self, ui: &mut Ui<'_>) {
         ui.title("设置");
+        self.defaults_settings(ui);
         ui.card().w_fill().gap(14).p(18).children(|ui| {
             ui.row().w_fill().items_center().gap(16).children(|ui| {
                 ui.heading("登录与启动");
@@ -1427,6 +1446,7 @@ impl App for Studio {
                         });
                     }
                     5 => self.window_manager(ui),
+                    6 => self.getting_started(ui),
                     1 => self.settings(ui),
                     _ => self.cloud_panel(ui),
                 }
@@ -1531,7 +1551,9 @@ mod tests {
                 studio.page = 3;
             }
             if i == 13 {
-                studio.draft.profile.add("spc+shift", "文本选择")?;
+                if studio.draft.profile.find("spc+shift").is_none() {
+                    studio.draft.profile.add("spc+shift", "文本选择")?;
+                }
                 studio.draft.bind(0, "rctl", "ret", None);
                 studio.layer = 0;
                 studio.edit.combinations = true;
@@ -1560,7 +1582,9 @@ mod tests {
                     ("super+shift", "应用扩展"),
                     ("alt", "常用工具"),
                 ] {
-                    studio.draft.profile.add(key, name)?;
+                    if studio.draft.profile.find(key).is_none() {
+                        studio.draft.profile.add(key, name)?;
+                    }
                 }
                 studio.layer = 0;
             }
@@ -1609,6 +1633,24 @@ mod tests {
             }
         }
         assert_eq!(Studio::load(dir.path().into())?.onboarding, None);
+        Ok(())
+    }
+
+    #[test]
+    fn getting_started_and_default_settings_render() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut studio = Studio::load(dir.path().into())?;
+        studio.onboarding = None;
+        studio.page = 6;
+        let mut target = Offscreen::new(1180., 760., 1.)?;
+        let mut ctx = Context::new(crate::desktop::light());
+        for _ in 0..3 {
+            ctx.frame(&mut target, &mut studio);
+        }
+        studio.page = 1;
+        for _ in 0..3 {
+            ctx.frame(&mut target, &mut studio);
+        }
         Ok(())
     }
 
@@ -1707,10 +1749,12 @@ mod tests {
         click(&mut app, "保存并进入 Tapfold");
         assert_eq!(app.onboarding, None);
         assert!(app.engine.is_none());
+        assert_eq!(app.page, 6);
         assert_eq!(
             State::load(dir.path())?.unwrap().profile,
             Profile::preset(false)
         );
+        click(&mut app, "进入键盘编辑");
         click(&mut app, "组合层");
         click(&mut app, "添加 Alt");
         assert!(!app.dirty());

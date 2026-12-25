@@ -1,0 +1,15 @@
+import {cp, mkdir, rm} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const output = path.join(root, 'target/site');
+await rm(output, {recursive: true, force: true});
+await mkdir(path.join(output, 'assets'), {recursive: true});
+for (const file of ['index.html', 'style.css', 'app.js']) {
+  await cp(path.join(root, 'site', file), path.join(output, file));
+}
+for (const [source, name] of [['assets/tapfold.png','tapfold.png'],['docs/favorites.png','favorites.png'],['docs/keyboard.png','keyboard.png']]) {
+  await cp(path.join(root, source), path.join(output, 'assets', name));
+}
+console.log(`Static site built: ${output}`);
