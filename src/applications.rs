@@ -27,6 +27,64 @@ pub enum Mode {
     Cycle,
 }
 
+impl Target {
+    // Exact window IDs are session-local. Selecting an app-wide behavior
+    // releases the pin so it cannot silently override the user's choice.
+    pub fn behavior(&self) -> Option<Mode> {
+        self.window.is_empty().then_some(self.mode)
+    }
+    pub fn set_behavior(&mut self, mode: Mode) {
+        self.window.clear();
+        self.mode = mode;
+    }
+}
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Focus => "focus",
+            Self::Toggle => "toggle",
+            Self::Cycle => "cycle",
+        }
+    }
+}
+
+// Front to back, as returned by the desktop. Rotating the least recently
+// used match to the front reaches every window even after a manual switch.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Recall<T> {
+    Raise(T),
+    Minimize(T),
+    Keep,
+}
+
+pub fn choose<T: Copy + Eq>(
+    order: &[T],
+    current: Option<T>,
+    pinned: Option<T>,
+    mode: Mode,
+) -> Option<Recall<T>> {
+    let first = *order.first()?;
+    if let Some(id) = pinned.filter(|id| order.contains(id)) {
+        return Some(if current == Some(id) {
+            Recall::Keep
+        } else {
+            Recall::Raise(id)
+        });
+    }
+    let Some(active) = current.filter(|id| order.contains(id)) else {
+        return Some(Recall::Raise(first));
+    };
+    Some(match mode {
+        Mode::Focus => Recall::Keep,
+        Mode::Toggle => Recall::Minimize(active),
+        Mode::Cycle => order
+            .iter()
+            .rev()
+            .find(|&&id| id != active)
+            .map_or(Recall::Keep, |&id| Recall::Raise(id)),
+    })
+}
+
 impl Local {
     pub fn validate(&self) -> Result<()> {
         let command = match self {
@@ -114,9 +172,29 @@ pub mod gnome {
         let (result,): (String,) = proxy.method_call(IFACE, method, args)?;
         Ok(result)
     }
-    pub fn connected() -> bool {
-        call("Ping", ())
-            .is_ok_and(|s| matches!(s.as_str(), "tapfold-2" | "tapfold-3" | "tapfold-4"))
+    #[derive(Clone, Copy, Serialize, Default)]
+    pub struct Status {
+        pub installed: bool,
+        pub connected: bool,
+        pub picker: bool,
+        pub fullscreen: bool,
+        pub rotation: bool,
+    }
+    pub fn status() -> Status {
+        let version = match call("Ping", ()).as_deref() {
+            Ok("tapfold-2") => 2,
+            Ok("tapfold-3") => 3,
+            Ok("tapfold-4") => 4,
+            Ok("tapfold-5") => 5,
+            _ => 0,
+        };
+        Status {
+            installed: installed(),
+            connected: version >= 2,
+            picker: version >= 3,
+            fullscreen: version >= 4,
+            rotation: version >= 5,
+        }
     }
     pub fn windows(focused: bool) -> Result<Vec<crate::windows::Window>> {
         let answer = call("Windows", (focused,))
@@ -124,13 +202,6 @@ pub mod gnome {
         ensure!(answer != "locked", "桌面已锁定");
         Ok(serde_json::from_str(&answer)?)
     }
-    pub fn supports_picker() -> bool {
-        call("Ping", ()).is_ok_and(|s| matches!(s.as_str(), "tapfold-3" | "tapfold-4"))
-    }
-    pub fn supports_fullscreen() -> bool {
-        call("Ping", ()).is_ok_and(|s| s == "tapfold-4")
-    }
-
     #[derive(Default)]
     pub struct Fullscreen {
         bus: Option<Connection>,
@@ -209,11 +280,7 @@ pub mod gnome {
                     .context("窗口组件未连接或版本过旧，已阻止新建窗口")?,
             );
         }
-        let mode = match t.mode {
-            Mode::Focus => "focus",
-            Mode::Toggle => "toggle",
-            Mode::Cycle => "cycle",
-        };
+        let mode = t.mode.name();
         // Only a positive grant from the compositor can start an app.
         // UnknownMethod (including an old bridge), timeouts and D-Bus failures
         // say nothing about whether the app is already running.
@@ -441,5 +508,39 @@ pub mod gnome {
         choices.sort_by_cached_key(|(_, name)| name.to_lowercase());
         choices.insert(0, (String::new(), "自定义匹配".into()));
         choices
+    }
+}
+
+#[cfg(test)]
+mod recall_tests {
+    use super::{Mode, Recall::*, choose};
+    #[test]
+    fn cycle_follows_recency_not_creation_order() {
+        let mut order = vec![23, 71, 12];
+        let mut current = Some(80);
+        for expected in [23, 12, 71, 23] {
+            assert_eq!(
+                choose(&order, current, None, Mode::Cycle),
+                Some(Raise(expected))
+            );
+            order.retain(|v| *v != expected);
+            order.insert(0, expected);
+            current = Some(expected);
+        }
+        assert_eq!(choose(&[23], current, None, Mode::Cycle), Some(Keep));
+        assert_eq!(choose(&[], current, None, Mode::Cycle), None);
+    }
+    #[test]
+    fn pinned_and_toggle_are_explicit() {
+        let order = &[9, 3, 1];
+        assert_eq!(choose(order, Some(3), Some(1), Mode::Focus), Some(Raise(1)));
+        assert_eq!(choose(order, Some(1), Some(1), Mode::Focus), Some(Keep));
+        assert_eq!(choose(order, None, Some(17), Mode::Focus), Some(Raise(9)));
+        assert_eq!(choose(order, Some(3), None, Mode::Focus), Some(Keep));
+        assert_eq!(
+            choose(order, Some(3), None, Mode::Toggle),
+            Some(Minimize(3))
+        );
+        assert_eq!(choose(order, None, None, Mode::Toggle), Some(Raise(9)));
     }
 }

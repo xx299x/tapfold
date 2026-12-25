@@ -45,7 +45,7 @@ export default class Tapfold extends Extension {
     }
 
     Ping() {
-        return 'tapfold-4';
+        return 'tapfold-5';
     }
 
     Fullscreen() {
@@ -151,7 +151,8 @@ export default class Tapfold extends Extension {
             for (const id of ids)
                 this.pending.delete(id);
         }
-        const current = global.display.get_focus_window();
+        const focused = global.display.get_focus_window();
+        const current = focused?.minimized ? null : focused;
         const exact = preferred && wins.find(w => this._id(w) === preferred);
         if (exact)
             return current === exact ? 'focused' : activate(exact);
@@ -163,8 +164,9 @@ export default class Tapfold extends Extension {
                 return 'minimized';
             }
             if (mode === 'cycle' && wins.length > 1) {
-                wins.sort((a, b) => a.get_stable_sequence() - b.get_stable_sequence());
-                return activate(wins[(wins.indexOf(current) + 1) % wins.length]);
+                // get_tab_list starts with the most recently used window.
+                // Raising the oldest match rotates all windows, even after Alt+Tab.
+                return activate(wins.findLast(w => w !== current));
             }
             return 'focused';
         }

@@ -192,7 +192,7 @@ impl Studio {
             {
                 let target = crate::applications::Target {
                     desktop: path.display().to_string(),
-                    mode: crate::applications::Mode::Focus,
+                    mode: crate::applications::Mode::Cycle,
                     ..Default::default()
                 };
                 let result = Local::App(target.clone())
@@ -1039,7 +1039,7 @@ impl Studio {
                     key,
                     crate::applications::Target {
                         desktop: id.into(),
-                        mode: crate::applications::Mode::Focus,
+                        mode: crate::applications::Mode::Cycle,
                         ..Default::default()
                     },
                 );
@@ -1055,7 +1055,15 @@ impl Studio {
                 self.edit.apps = None;
             }
         }
-        #[cfg(target_os = "linux")]
+        if let Some(id) = windows::reference(action)
+            && let Some(f) = self.draft.favorites.get_mut(id)
+        {
+            let mut mode = f.target.behavior();
+            super::window_panel::behavior(ui, &mut mode, !f.target.window.is_empty());
+            if let Some(mode) = mode {
+                f.target.set_behavior(mode);
+            }
+        }
         if windows::reference(action).is_some()
             && ui
                 .button(if self.edit.details {
@@ -1075,9 +1083,7 @@ impl Studio {
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn window_details(&mut self, ui: &mut Ui<'_>, i: usize, key: &str) {
-        use crate::applications::Mode;
         let old = crate::windows::reference(self.draft.profile.get(i, key))
             .and_then(|id| self.draft.favorites.get(id));
         let Some(mut app) = self
@@ -1090,22 +1096,24 @@ impl Studio {
             return;
         };
         ui.row().w_fill().gap(8).items_center().children(|ui| {
-            ui.select(
-                &mut app.mode,
-                &[
-                    (Mode::Toggle, "再按最小化"),
-                    (Mode::Cycle, "轮换窗口"),
-                    (Mode::Focus, "仅切换"),
-                ],
-            )
-            .w(130);
-            ui.text_input(&mut app.class)
-                .w_fill()
-                .placeholder("窗口类名");
+            #[cfg(target_os = "linux")]
+            {
+                if self.edit.custom.is_some() {
+                    let mut choice = Some(app.mode);
+                    super::window_panel::behavior(ui, &mut choice, false);
+                    if let Some(mode) = choice {
+                        app.mode = mode;
+                    }
+                }
+                ui.text_input(&mut app.class)
+                    .w_fill()
+                    .placeholder("窗口类名");
+            }
             ui.text_input(&mut app.title)
                 .w_fill()
-                .placeholder("标题包含（可选）");
+                .placeholder("标题包含（可选，仅本机）");
         });
+        #[cfg(target_os = "linux")]
         ui.text_input(&mut app.command)
             .w_fill()
             .placeholder("自定义启动命令（可选，仅本机）");
@@ -1303,7 +1311,6 @@ impl Studio {
 
                 });
             }
-            #[cfg(target_os="linux")]
             if self.edit.mode==Some((i,self.selected,3)) && !blocked && self.edit.details {
                 self.window_details(ui,i,key);
             }

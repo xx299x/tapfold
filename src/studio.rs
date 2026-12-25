@@ -70,7 +70,7 @@ pub struct Studio {
     engine: Option<Engine>,
     ready: bool,
     #[cfg(target_os = "linux")]
-    gnome_status: Option<(bool, bool)>,
+    gnome_status: Option<crate::applications::gnome::Status>,
     sync: SyncPanel,
     updates: updates::Updates,
     message: String,
@@ -312,7 +312,11 @@ impl Studio {
                 self.panel[self.page - 3].refresh();
             }
             #[cfg(target_os = "linux")]
-            if self.page == 0 && matches!(self.gnome_status, Some((false, true))) {
+            if self.page == 0
+                && self
+                    .gnome_status
+                    .is_some_and(|s| !s.connected && s.installed)
+            {
                 self.gnome_status = None;
             }
             #[cfg(target_os = "linux")]
@@ -750,9 +754,11 @@ impl Studio {
         if self.page != 0 || self.onboarding.is_some() || self.draft.profile.windows.is_empty() {
             return;
         }
-        let (connected, installed) = *self
-            .gnome_status
-            .get_or_insert_with(|| (gnome::connected(), gnome::installed()));
+        let gnome::Status {
+            connected,
+            installed,
+            ..
+        } = *self.gnome_status.get_or_insert_with(gnome::status);
         if connected {
             return;
         }
@@ -898,12 +904,17 @@ impl Studio {
         #[cfg(target_os = "linux")]
         {
             use crate::applications::gnome;
-            let (available, installed) = *self
-                .gnome_status
-                .get_or_insert_with(|| (gnome::connected(), gnome::installed()));
+            let gnome::Status {
+                connected: available,
+                installed,
+                rotation,
+                ..
+            } = *self.gnome_status.get_or_insert_with(gnome::status);
             ui.row().w_fill().gap(12).items_center().children(|ui| {
                 ui.heading("GNOME 窗口管理");
-                ui.badge(if available {
+                ui.badge(if available && !rotation {
+                    "可更新"
+                } else if available {
                     "已连接"
                 } else if installed {
                     "等待连接"
@@ -927,8 +938,10 @@ impl Studio {
                     self.gnome_status = None;
                 }
             });
-            ui.text(if available {
-                "应用按键可切换、最小化或轮换窗口。"
+            ui.text(if available && !rotation {
+                "更新组件并重新登录 GNOME 后，多窗口将按最近使用顺序轮换。"
+            } else if available {
+                "应用按键可切换、最小化或按最近使用顺序轮换窗口。"
             } else {
                 "未连接时只尝试切换已有的 X11 窗口，不会启动应用。安装或更新后请注销并重新登录 GNOME。"
             })

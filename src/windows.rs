@@ -269,7 +269,6 @@ impl State {
         }
         Ok(())
     }
-    #[cfg(target_os = "linux")]
     pub fn edit_app(&mut self, i: usize, key: &str, target: Target) {
         if let Some(id) = reference(self.profile.get(i, key))
             && let Some(f) = self.favorites.get_mut(id)

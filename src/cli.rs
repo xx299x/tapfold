@@ -19,10 +19,12 @@ const HELP: &str = r#"Tapfold
   tapfold window rename REF NAME       修改收藏名
   tapfold window share REF on|off      仅上传方案时是否包含名称
   tapfold window bind LAYER KEY REF [--replace]  绑定收藏，缺少键层时创建
+  tapfold window mode REF cycle|focus|toggle   轮换、仅唤起或再按最小化，解除指定窗口
+  tapfold window title REF TEXT         设置本机标题片段，空字符串清除
   tapfold window recall REF            唤起收藏
   tapfold window remove REF [--detach] 删除收藏，已绑定时需确认解除
   tapfold bind spc f1 window-add       将收藏入口设置为 Space + F1
-  tapfold bind LAYER KEY --app ID      以 .desktop 文件名绑定应用
+  tapfold bind LAYER KEY --app ID      绑定 .desktop 文件名或 Windows EXE 绝对路径
   tapfold status                       查看本机配置与同步状态
   tapfold actions                      列出按键和常用动作
   tapfold config get                   导出可同步的 JSON
@@ -111,9 +113,7 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
                 if *op == "install" {
                     gnome::install()?;
                 }
-                return Ok(
-                    json!({"installed":gnome::installed(),"connected":gnome::connected(),"picker":gnome::supports_picker(),"fullscreen":gnome::supports_fullscreen()}),
-                );
+                return Ok(json!(gnome::status()));
             }
             ["desktop", "action", name] => {
                 gnome::action(name)?;
@@ -159,7 +159,7 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
             return Ok(
                 json!({"collector":s.profile.shortcuts(crate::windows::ADD),"favorites":s.profile.windows.iter().map(|(id,n)|{
                 let action=format!("window:{id}");
-                json!({"id":id,"name":s.favorite_name(id),"linked":s.favorites.contains_key(id),"share_name":!n.is_empty(),"action":action,"keys":s.profile.shortcuts(&action)})
+                json!({"id":id,"name":s.favorite_name(id),"linked":s.favorites.contains_key(id),"mode":s.favorites.get(id).map(|f|if f.target.window.is_empty(){f.target.mode.name()}else{"pinned"}),"share_name":!n.is_empty(),"action":action,"keys":s.profile.shortcuts(&action)})
             }).collect::<Vec<_>>() }),
             );
         }
@@ -196,6 +196,28 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
         }
         ["window", "bind", t, k, id] | ["window", "bind", t, k, id, "--replace"] => {
             s = crate::windows::plan(&s, t, k, &format!("window:{id}"), args.len() == 6)?;
+        }
+        ["window", "mode", id, behavior] => {
+            use crate::applications::Mode;
+            ensure!(s.profile.windows.contains_key(*id), "收藏不存在");
+            let target = &mut s.favorites.get_mut(*id).context("请先关联本机应用")?.target;
+            let mode = match *behavior {
+                "focus" => Mode::Focus,
+                "toggle" => Mode::Toggle,
+                "cycle" => Mode::Cycle,
+                _ => bail!("请选择 cycle、focus 或 toggle。固定窗口请用 window link REF ID"),
+            };
+            target.set_behavior(mode);
+            result["mode"] = json!(target.mode);
+        }
+        ["window", "title", id, title] => {
+            ensure!(s.profile.windows.contains_key(*id), "收藏不存在");
+            let t = &mut s.favorites.get_mut(*id).context("请先关联本机应用")?.target;
+            ensure!(
+                t.window.is_empty(),
+                "指定窗口不使用标题条件，请先用 window mode 选择应用唤起方式"
+            );
+            t.title = title.trim().to_owned();
         }
         ["window", "recall", id] => {
             crate::windows::execute(&s, &format!("window:{id}"))?;
@@ -356,12 +378,12 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
         }
         ["layer", "edit", key, to, name] => s.edit_layer(layer(&s.profile, key)?, to, name)?,
         ["layer", "remove", t] => s.remove_layer(layer(&s.profile, t)?)?,
-        #[cfg(target_os = "linux")]
         ["bind", t, k, "--app", id] => s.bind_app(
             layer(&s.profile, t)?,
             k,
             crate::applications::Target {
                 desktop: id.to_string(),
+                mode: crate::applications::Mode::Cycle,
                 ..Default::default()
             },
         ),

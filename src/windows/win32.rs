@@ -1,4 +1,5 @@
 use super::{Target, Window};
+use crate::applications::{Recall, choose};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs::File,
@@ -8,8 +9,10 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, FILETIME, HWND, LPARAM},
+    Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
     System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+        AttachThreadInput, GetCurrentThreadId, GetProcessTimes, OpenProcess,
+        PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     },
     UI::WindowsAndMessaging::*,
 };
@@ -88,6 +91,21 @@ pub fn fullscreen() -> Option<Vec<String>> {
     }
 }
 
+fn cloaked(hwnd: HWND) -> bool {
+    let mut state = 0u32;
+    // A cloaked window (e.g. on another virtual desktop) is still visible
+    // according to IsWindowVisible, but cannot be activated on this desktop.
+    unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED as u32,
+            (&mut state as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        ) == 0
+            && state != 0
+    }
+}
+
 fn describe(hwnd: HWND, titles: bool) -> Option<Window> {
     // SAFETY: the OS validates HWNDs. Out pointers refer to local buffers.
     unsafe {
@@ -113,7 +131,7 @@ fn describe(hwnd: HWND, titles: bool) -> Option<Window> {
         {
             return None;
         }
-        if hwnd == GetShellWindow() {
+        if hwnd == GetShellWindow() || hwnd == GetDesktopWindow() {
             return None;
         }
         let mut text = [0u16; 513];
@@ -122,7 +140,7 @@ fn describe(hwnd: HWND, titles: bool) -> Option<Window> {
         } else {
             GetWindowTextLengthW(hwnd)
         };
-        if n <= 0 {
+        if n <= 0 && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION != WS_CAPTION {
             return None;
         }
         let title = if titles {
@@ -161,14 +179,206 @@ pub fn windows(focused: bool) -> Result<Vec<Window>> {
     }
     Ok(enumerate()?
         .into_iter()
+        .filter(|&h| !cloaked(h))
         .filter_map(|h| describe(h, true))
         .collect())
+}
+
+fn wait_for(mut done: impl FnMut() -> bool, attempts: usize) -> bool {
+    for _ in 0..attempts {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    done()
+}
+
+fn is_front(hwnd: HWND) -> bool {
+    unsafe { GetForegroundWindow() == hwnd && IsIconic(hwnd) == 0 }
+}
+
+// The foreground queue and stacking order can change separately. Finish
+// raising before the next shortcut helper enumerates the windows.
+fn finish_raise(hwnd: HWND, attempts: usize) -> bool {
+    if !wait_for(|| is_front(hwnd), attempts) {
+        return false;
+    }
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
+        SendMessageTimeoutW(
+            hwnd,
+            WM_NULL,
+            0,
+            0,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            100,
+            std::ptr::null_mut(),
+        );
+    }
+    is_front(hwnd)
+}
+
+// SetForegroundWindow may return before the target's input queue has
+// processed activation. Check the actual foreground, not just its return code.
+fn raise(hwnd: HWND, original: HWND) -> Result<()> {
+    // SAFETY: Win32 owns and validates the HWNDs. No application data is sent
+    // to the target. The temporary queue attachment is detached before waiting.
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindowAsync(hwnd, SW_RESTORE);
+            ensure!(
+                wait_for(|| IsIconic(hwnd) == 0, 30),
+                "窗口未能从最小化恢复，请检查应用是否响应"
+            );
+        }
+        let popup = GetLastActivePopup(hwnd);
+        let target = if !popup.is_null()
+            && popup != hwnd
+            && IsWindowVisible(popup) != 0
+            && GetAncestor(popup, GA_ROOTOWNER) == hwnd
+            && !cloaked(popup)
+        {
+            popup
+        } else {
+            hwnd
+        };
+        if is_front(target) && finish_raise(target, 0) {
+            return Ok(());
+        }
+        ensure!(
+            IsWindow(target) != 0 && IsHungAppWindow(target) == 0,
+            "目标窗口已关闭或没有响应"
+        );
+        SetForegroundWindow(target);
+        if finish_raise(target, 8) {
+            return Ok(());
+        }
+
+        let foreground = GetForegroundWindow();
+        if !foreground.is_null()
+            && (foreground == original || foreground == hwnd)
+            && IsHungAppWindow(foreground) == 0
+            && IsWindow(target) != 0
+        {
+            let other = GetWindowThreadProcessId(foreground, std::ptr::null_mut());
+            let this = GetCurrentThreadId();
+            // A shortcut helper need not have created a message queue yet.
+            let mut msg = MSG::default();
+            PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+            if other != 0 && other != this && AttachThreadInput(this, other, 1) != 0 {
+                SetForegroundWindow(target);
+                AttachThreadInput(this, other, 0);
+            } else {
+                SetForegroundWindow(target);
+            }
+            if finish_raise(target, 12) {
+                return Ok(());
+            }
+        }
+        FlashWindowEx(&FLASHWINFO {
+            cbSize: size_of::<FLASHWINFO>() as u32,
+            hwnd,
+            dwFlags: FLASHW_TRAY,
+            uCount: 3,
+            dwTimeout: 0,
+        });
+        anyhow::bail!("Windows 未允许切换前台，请检查目标窗口和权限。未重复启动应用")
+    }
+}
+
+fn path_key(path: &str) -> String {
+    path.strip_prefix(r"\\?\")
+        .unwrap_or(path)
+        .replace('/', r"\")
+        .to_lowercase()
+}
+
+fn recall(t: &Target) -> Result<bool> {
+    let foreground = unsafe { GetForegroundWindow() };
+    let mut order = Vec::new();
+    let mut pinned = None;
+    let mut found = false;
+    let mut candidates = std::collections::HashMap::new();
+    let path = path_key(&t.desktop);
+    for hwnd in enumerate()? {
+        let Some(w) = describe(hwnd, false) else {
+            continue;
+        };
+        if path_key(&w.desktop) != path {
+            continue;
+        }
+        found = true;
+        if cloaked(hwnd)
+            || (!t.title.is_empty()
+                && !describe(hwnd, true)
+                    .is_some_and(|matched| matched.id == w.id && matched.title.contains(&t.title)))
+        {
+            continue;
+        }
+        if w.id == t.window {
+            pinned = Some(hwnd);
+        }
+        candidates.insert(hwnd, w.id);
+        order.push(hwnd);
+    }
+    // A modal dialog and its owner count as one application window. Never
+    // collapse a separately pinned dialog or a taskbar window into the owner.
+    let owner_of = |h| unsafe { GetAncestor(h, GA_ROOTOWNER) };
+    order.retain(|&h| {
+        let owner = owner_of(h);
+        h == owner
+            || Some(h) == pinned
+            || !candidates.contains_key(&owner)
+            || unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_APPWINDOW != 0 }
+    });
+    let active = if order.contains(&foreground) {
+        foreground
+    } else {
+        owner_of(foreground)
+    };
+    let current = (!active.is_null() && unsafe { IsIconic(active) == 0 }).then_some(active);
+    let Some(action) = choose(&order, current, pinned, t.mode) else {
+        ensure!(
+            !found,
+            "应用已打开，但没有可用的匹配窗口。请检查虚拟桌面或标题条件"
+        );
+        return Ok(false);
+    };
+    let hwnd = match action {
+        Recall::Keep => return Ok(true),
+        Recall::Minimize(h) | Recall::Raise(h) => h,
+    };
+    ensure!(
+        describe(hwnd, false).is_some_and(|w| w.id == candidates[&hwnd]),
+        "窗口已关闭，请再试一次"
+    );
+    if matches!(action, Recall::Minimize(_)) {
+        unsafe {
+            ShowWindowAsync(hwnd, SW_MINIMIZE);
+        }
+        ensure!(
+            wait_for(|| unsafe { IsIconic(hwnd) != 0 }, 25),
+            "窗口未允许最小化"
+        );
+    } else {
+        raise(hwnd, foreground)?;
+    }
+    Ok(true)
 }
 
 pub fn activate(t: &Target) -> Result<()> {
     // Separate helper processes may run before the first window appears.
     let mut hash = DefaultHasher::new();
-    t.desktop.to_lowercase().hash(&mut hash);
+    path_key(&t.desktop).hash(&mut hash);
     let path = crate::profile::root()?.join(format!("launch-{:x}.lock", hash.finish()));
     let mut guard = File::options()
         .create(true)
@@ -177,32 +387,7 @@ pub fn activate(t: &Target) -> Result<()> {
         .write(true)
         .open(path)?;
     guard.lock()?;
-    let mut candidate = None;
-    for hwnd in enumerate()? {
-        if let Some(w) = describe(hwnd, false)
-            && w.desktop.eq_ignore_ascii_case(&t.desktop)
-        {
-            candidate.get_or_insert((hwnd, w.id.clone()));
-            if w.id == t.window {
-                candidate = Some((hwnd, w.id));
-                break;
-            }
-        }
-    }
-    if let Some((hwnd, id)) = candidate {
-        ensure!(
-            describe(hwnd, false).is_some_and(|w| w.id == id),
-            "窗口已关闭，请再试一次"
-        );
-        unsafe {
-            if IsIconic(hwnd) != 0 {
-                ShowWindowAsync(hwnd, SW_RESTORE);
-            }
-            ensure!(
-                GetForegroundWindow() == hwnd || SetForegroundWindow(hwnd) != 0,
-                "系统未允许切换到该窗口"
-            );
-        }
+    if recall(t)? {
         guard.set_len(0)?;
         return Ok(());
     }
@@ -216,11 +401,16 @@ pub fn activate(t: &Target) -> Result<()> {
         return Ok(());
     }
     // A captured local executable only, never interpolate a title or run a shell.
-    Command::new(&t.desktop)
+    let child = Command::new(&t.desktop)
         .env_remove("TAPFOLD_GIST_TOKEN")
         .env_remove("TAPFOLD_RESTART")
         .spawn()
         .context("应用启动失败")?;
+    // Where the shell permits it, pass foreground activation to this new
+    // process only. Cold starts must not poll or steal focus seconds later.
+    unsafe {
+        AllowSetForegroundWindow(child.id());
+    }
     use std::io::Write;
     guard.write_all(b"1")?;
     Ok(())
@@ -302,4 +492,90 @@ pub fn icon(path: &str) -> Option<cpui::Bitmap> {
         }
         cpui::Bitmap::from_rgba(w as u32, h as u32, pixels)
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an isolated Windows desktop with a foreground input queue"]
+fn windows_recall_real_windows() -> Result<()> {
+    use crate::applications::Mode;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+
+    // A dedicated UI thread keeps pumping while a helper restores and focuses
+    // the windows. Use only this test process. No real application is started.
+    let (send, recv) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || unsafe {
+        let class = "STATIC\0".encode_utf16().collect::<Vec<_>>();
+        let mut handles = vec![];
+        for index in 0..3 {
+            let title = format!("Tapfold test {index}\0")
+                .encode_utf16()
+                .collect::<Vec<_>>();
+            let h = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                title.as_ptr(),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                20 + index * 40,
+                30,
+                280,
+                140,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            );
+            assert!(!h.is_null());
+            handles.push(h as usize);
+        }
+        send.send((GetCurrentThreadId(), handles.clone())).unwrap();
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            DispatchMessageW(&msg);
+        }
+        for h in handles {
+            DestroyWindow(h as HWND);
+        }
+    });
+    let (tid, handles) = recv.recv_timeout(Duration::from_secs(5))?;
+    let first = handles[0] as HWND;
+    let w = describe(first, true).context("测试窗口不可用")?;
+    let mut t = w.target();
+    t.desktop = t.desktop.replace('\\', "/").to_uppercase();
+    let result = (|| -> Result<()> {
+        ensure!(recall(&t)? && is_front(first), "未能切换到指定窗口");
+        t.set_behavior(Mode::Focus);
+        ensure!(recall(&t)? && is_front(first), "仅唤起改变了前台窗口");
+        t.set_behavior(Mode::Cycle);
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..3 {
+            ensure!(recall(&t)?, "没有匹配的窗口");
+            seen.insert(unsafe { GetForegroundWindow() } as usize);
+        }
+        ensure!(seen.len() == 3 && is_front(first), "轮换未遍历全部窗口");
+        t.set_behavior(Mode::Toggle);
+        ensure!(recall(&t)? && unsafe { IsIconic(first) != 0 }, "未最小化");
+        ensure!(
+            recall(&w.target())? && is_front(first),
+            "未恢复最小化的窗口"
+        );
+        t.title = "Tapfold test 1".into();
+        t.mode = Mode::Focus;
+        ensure!(recall(&t)? && is_front(handles[1] as HWND), "未匹配标题");
+        let mut stale = w.target();
+        stale.window = "0:0:0".into();
+        ensure!(
+            recall(&stale)? && is_front(handles[1] as HWND),
+            "指定窗口失效时不应跳走"
+        );
+        t.title = "Tapfold missing".into();
+        ensure!(recall(&t).is_err(), "标题不匹配时不应启动新进程");
+        Ok(())
+    })();
+    unsafe {
+        PostThreadMessageW(tid, WM_QUIT, 0, 0);
+    }
+    worker.join().unwrap();
+    result
 }

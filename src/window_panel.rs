@@ -16,9 +16,38 @@ pub(super) fn popup() -> cpui::Window {
 fn options() -> cpui::Options {
     crate::desktop::options()
         .min_size(490, 400)
-        .size(560, 490)
+        .size(560, 555)
         .always_on_top(true)
 }
+fn behavior_label(mode: Option<Mode>) -> &'static str {
+    match mode {
+        None => "指定窗口",
+        Some(Mode::Cycle) => "轮换窗口",
+        Some(Mode::Focus) => "仅唤起",
+        Some(Mode::Toggle) => "再按最小化",
+    }
+}
+
+pub(super) fn behavior(ui: &mut Ui<'_>, mode: &mut Option<Mode>, pin: bool) {
+    let choices = [
+        Some(Mode::Cycle),
+        Some(Mode::Focus),
+        Some(Mode::Toggle),
+        None,
+    ]
+    .map(|m| (m, behavior_label(m)));
+    ui.select(mode, &choices[..if pin { 4 } else { 3 }]).w(138);
+}
+
+fn behavior_hint(mode: Option<Mode>) -> &'static str {
+    match mode {
+        None => "优先唤起选定的窗口。它关闭后，切换到同一应用的其他窗口。",
+        Some(Mode::Cycle) => "先回到最近使用的窗口。再按依次轮换，只有一个窗口时保持前台。",
+        Some(Mode::Focus) => "回到最近使用的窗口。应用已在前台时保持当前窗口。",
+        Some(Mode::Toggle) => "先唤起应用。再次按下时，最小化当前窗口。",
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Panel {
     search: String,
@@ -112,7 +141,8 @@ struct Form {
     source: Option<Window>,
     name: String,
     share: bool,
-    exact: bool,
+    mode: Option<Mode>,
+    title: String,
     separate: bool,
     shortcut: Option<(String, String)>,
     record: Option<Capture>,
@@ -137,13 +167,15 @@ impl Form {
                 .map(|w| windows::default_name(&w.target()))
                 .unwrap_or_default()
         };
-        let exact = source.is_some() || target.is_some_and(|f| !f.target.window.is_empty());
+        let mode = target.map_or(Some(Mode::Cycle), |f| f.target.behavior());
+        let title = target.map_or_else(String::new, |f| f.target.title.clone());
         Self {
             name,
             share,
             id,
             source,
-            exact,
+            mode,
+            title,
             ..Default::default()
         }
     }
@@ -158,10 +190,7 @@ impl Form {
                 _ => anyhow::bail!("请选择一个窗口"),
             };
             if let Some(w) = &self.source {
-                let mut target = w.target();
-                if !self.exact {
-                    target.window.clear();
-                }
+                let target = w.target();
                 next.pending_apps.remove(&id);
                 next.favorites.insert(
                     id.clone(),
@@ -170,12 +199,12 @@ impl Form {
                         name: self.name.clone(),
                     },
                 );
-            } else if !self.exact
-                && let Some(f) = next.favorites.get_mut(&id)
-                && !f.target.window.is_empty()
+            }
+            if let Some(f) = next.favorites.get_mut(&id)
+                && let Some(mode) = self.mode
             {
-                f.target.window.clear();
-                f.target.mode = Mode::Focus;
+                f.target.set_behavior(mode);
+                f.target.title = self.title.trim().into();
             }
             next.rename_favorite(&id, &self.name, self.share)?;
             format!("window:{id}")
@@ -353,12 +382,30 @@ impl Studio {
                         && existing.is_some_and(|x| {
                             x.target.desktop == w.desktop && x.target.window != w.id
                         })
+                        && ui
+                            .checkbox(&mut f.separate, "为这个窗口单独创建收藏")
+                            .changed()
                     {
-                        ui.checkbox(&mut f.separate, "为这个窗口单独创建收藏");
+                        f.mode = if f.separate {
+                            None
+                        } else {
+                            existing.and_then(|f| f.target.behavior())
+                        };
                     }
                 }
-                if f.source.is_some() || existing.is_some_and(|x| !x.target.window.is_empty()) {
-                    ui.checkbox(&mut f.exact, "优先唤起这个窗口，关闭后切换到同一应用");
+                let can_pin =
+                    f.source.is_some() || existing.is_some_and(|x| !x.target.window.is_empty());
+                if f.source.is_some() || existing.is_some() {
+                    ui.row().items_center().gap(12).w_fill().children(|ui| {
+                        ui.text("唤起方式").font_semibold();
+                        behavior(ui, &mut f.mode, can_pin);
+                        if f.mode.is_some() {
+                            ui.text_input(&mut f.title)
+                                .placeholder("标题包含（可选，仅本机）")
+                                .w_fill();
+                        }
+                    });
+                    ui.text(behavior_hint(f.mode)).text_sm().muted().w_fill();
                 }
                 ui.checkbox(&mut f.share, "仅上传方案时也包含这个收藏的名称")
                     .tooltip("换电脑后，请在「窗口管理」中关联本机应用");
@@ -657,11 +704,25 @@ impl Studio {
                             &item.map_or_else(String::new, |f| f.target.icon_key()),
                             &name,
                         );
-                        ui.text(&name)
-                            .font_semibold()
-                            .w_fill()
-                            .truncate()
-                            .tooltip(&name);
+                        ui.column().w_fill().gap(2).children(|ui| {
+                            ui.text(&name)
+                                .font_semibold()
+                                .w_fill()
+                                .truncate()
+                                .tooltip(&name);
+                            if let Some(f) = item {
+                                let mode = f.target.behavior();
+                                if ui
+                                    .button(behavior_label(mode))
+                                    .small()
+                                    .ghost()
+                                    .tooltip(behavior_hint(mode))
+                                    .clicked()
+                                {
+                                    open = Some(Form::open(&self.draft, None, Some(id.into())));
+                                }
+                            }
+                        });
                         if ui
                             .button(if keys.is_empty() {
                                 "设置快捷键"
@@ -765,7 +826,12 @@ impl Studio {
             self.selected = 14;
             #[cfg(target_os = "linux")]
             {
-                self.gnome_status = Some((true, true));
+                self.gnome_status = Some(crate::applications::gnome::Status {
+                    connected: true,
+                    installed: true,
+                    rotation: true,
+                    ..Default::default()
+                });
             }
         }
         for (idx, name) in ["Tapfold", "Editor", "Calendar"].iter().enumerate() {
@@ -785,6 +851,12 @@ impl Studio {
             }
             let id = self.draft.collect(&w, false)?;
             if idx != 2 {
+                self.draft
+                    .favorites
+                    .get_mut(&id)
+                    .unwrap()
+                    .target
+                    .set_behavior(if idx == 0 { Mode::Cycle } else { Mode::Toggle });
                 self.draft
                     .bind(0, &(idx + 1).to_string(), &format!("window:{id}"), None);
             }
@@ -820,6 +892,7 @@ mod tests {
         let state = State::default();
         assert_eq!(state.profile.get(0, "f1"), ADD);
         let mut f = Form::open(&state, Some(window(1)), None);
+        f.mode = None;
         f.shortcut = Some(("spc".into(), "e".into()));
         assert!(f.apply(&state).is_err());
         assert!(state.profile.windows.is_empty());
@@ -844,6 +917,30 @@ mod tests {
         assert!(!serde_json::to_string(&two.profile)?.contains("Browser"));
         let dir = tempfile::tempdir()?;
         crate::backend::check(dir.path(), &two)?;
+        Ok(())
+    }
+
+    #[test]
+    fn changing_behavior_unpins_the_window_and_keeps_its_keys() -> Result<()> {
+        let state = State::default();
+        let mut form = Form::open(&state, Some(window(1)), None);
+        assert_eq!(form.mode, Some(Mode::Cycle));
+        form.mode = None;
+        form.shortcut = Some(("spc".into(), "1".into()));
+        let pinned = form.apply(&state)?;
+        let id = pinned.existing(&window(1)).unwrap();
+        let mut edit = Form::open(&pinned, None, Some(id.clone()));
+        assert_eq!(edit.mode, None);
+        edit.mode = Some(Mode::Cycle);
+        edit.title = "Private project".into();
+        let updated = edit.apply(&pinned)?;
+        let t = &updated.favorites[&id].target;
+        assert_eq!(t.behavior(), Some(Mode::Cycle));
+        assert_eq!(t.title, "Private project");
+        assert_eq!(updated.profile, pinned.profile);
+        let wire = serde_json::to_string(&crate::catalog::Catalog::export(&updated))?;
+        assert!(!wire.contains("Private project"));
+        assert!(wire.contains("cycle"));
         Ok(())
     }
 

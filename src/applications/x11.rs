@@ -1,6 +1,6 @@
 // A Wayland session can expose only a subset of its windows through XWayland.
 // This fallback may focus a known window, never authorize a launch.
-use super::{Mode, Target};
+use super::{Recall, Target, choose};
 use anyhow::{Result, ensure};
 use x11rb::{
     connection::Connection,
@@ -132,35 +132,19 @@ pub(super) fn activate(t: &Target) -> Result<()> {
         }
         ids.push(w);
     }
-    let Some(&top) = ids.last() else {
-        anyhow::bail!("没有匹配的 X11 窗口")
-    };
+    // _NET_CLIENT_LIST_STACKING is bottom to top.
+    ids.reverse();
     let active = conn
         .get_property(false, root, a._NET_ACTIVE_WINDOW, AtomEnum::WINDOW, 0, 1)?
         .reply()?
         .value32()
         .and_then(|mut v| v.next());
-    let mut win = top;
-    let mut message = a._NET_ACTIVE_WINDOW;
-    let mut data = [2, 0, 0, 0, 0];
-    if let Some(current) = active.filter(|id| ids.contains(id)) {
-        match t.mode {
-            Mode::Toggle => {
-                win = current;
-                message = a.WM_CHANGE_STATE;
-                data[0] = 3;
-            }
-            Mode::Cycle => {
-                ids.sort_unstable();
-                win = ids
-                    .iter()
-                    .find(|&&id| id > current)
-                    .copied()
-                    .unwrap_or(ids[0]);
-            }
-            Mode::Focus => return Ok(()),
-        }
-    }
+    let (win, message, data) = match choose(&ids, active, None, t.mode) {
+        Some(Recall::Keep) => return Ok(()),
+        Some(Recall::Raise(win)) => (win, a._NET_ACTIVE_WINDOW, [2, 0, 0, 0, 0]),
+        Some(Recall::Minimize(win)) => (win, a.WM_CHANGE_STATE, [3, 0, 0, 0, 0]),
+        None => anyhow::bail!("没有匹配的 X11 窗口"),
+    };
     let event = ClientMessageEvent::new(32, win, message, data);
     conn.send_event(
         false,

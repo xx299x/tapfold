@@ -297,6 +297,22 @@ fn favorites_protect_existing_actions_and_survive_unbinding() {
     call(&["window", "bind", "spc", "e", id, "--replace"], true);
     call(&["window", "bind", "spc+alt", "2", id], true);
     call(&["unbind", "spc", "1"], true);
+    for mode in ["toggle", "focus", "cycle"] {
+        call(&["window", "mode", id, mode], true);
+        assert_eq!(
+            call(&["window", "favorites"], true)["favorites"][0]["mode"],
+            mode
+        );
+        assert_eq!(call(&["sync", "apps"], true)["entries"][id]["mode"], mode);
+    }
+    call(&["window", "mode", id, "invalid"], false);
+    call(&["window", "title", id, "private-title"], true);
+    assert!(
+        !call(&["sync", "apps"], true)
+            .to_string()
+            .contains("private-title")
+    );
+    call(&["window", "title", id, ""], true);
     call(&["window", "rename", id, "Private name"], true);
     let profile = call(&["config", "get"], true);
     assert!(!profile.to_string().contains("Private name"));
@@ -366,6 +382,13 @@ fn foreground_helper_and_manual_picker_use_the_same_local_binding() {
                     }
                 }
                 "Feedback"=>"ok",
+                "Request"=>{
+                    let (desktop,class,title,mode)=msg.read4::<String,String,String,String>().unwrap();
+                    assert_eq!(desktop,"notes.desktop");
+                    assert!(class.is_empty() && title.is_empty());
+                    assert_eq!(mode,"cycle");
+                    "focused"
+                }
                 "Focus"=>{
                     let (desktop,id)=msg.read2::<String,String>().unwrap();
                     assert_eq!(desktop,"notes.desktop");
@@ -408,6 +431,15 @@ fn foreground_helper_and_manual_picker_use_the_same_local_binding() {
     let code = |key: &str| keys.iter().position(|v| v == key).unwrap().to_string();
     call(&["window-key", &code("spc"), &code("1")], true);
     call(&["run-local", &code("spc"), &code("1")], false);
+    assert_eq!(
+        call(&["window", "favorites"], true)["favorites"][0]["mode"],
+        "pinned"
+    );
+    call(&["window", "mode", id, "cycle"], true);
+    call(&["window-key", &code("spc"), &code("1")], true);
+    let action = format!("window:{id}");
+    call(&["pad", "bind", "base", "A", &action, "tap"], true);
+    call(&["window-device", &action], true);
     let saved = std::fs::read_to_string(dir.path().join("tapfold/linux.json")).unwrap();
     assert!(!saved.contains("private title"));
     assert!(
