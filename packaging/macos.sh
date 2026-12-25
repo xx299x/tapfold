@@ -11,7 +11,7 @@ app="$dir/Tapfold.app"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$dir/Tapfold.iconset" dist
 lipo -create target/{aarch64,x86_64}-apple-darwin/release/tapfold -output "$app/Contents/MacOS/tapfold"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/tapfold"
+lipo "$app/Contents/MacOS/tapfold" -verify_arch arm64 x86_64
 for n in 16 32 128 256 512; do
   sips -z $n $n assets/tapfold.png --out "$dir/Tapfold.iconset/icon_${n}x${n}.png" >/dev/null
   sips -z $((2*n)) $((2*n)) assets/tapfold.png --out "$dir/Tapfold.iconset/icon_${n}x${n}@2x.png" >/dev/null
