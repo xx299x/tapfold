@@ -86,7 +86,7 @@ pub(super) struct Capture {
 
 impl Capture {
     pub fn new(choice: &str, resume: bool) -> Self {
-        #[cfg(windows)]
+        #[cfg(not(target_os = "linux"))]
         let _ = choice;
         Self {
             resume,
@@ -113,6 +113,10 @@ impl Capture {
     }
 
     pub fn window_only(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            true
+        }
         #[cfg(target_os = "linux")]
         {
             self.devices.is_empty()
@@ -129,8 +133,8 @@ impl Capture {
             .transpose()
     }
     pub fn poll_keys(&mut self, input: &cpui::Input) -> Result<Option<Vec<String>>> {
-        #[cfg(target_os = "linux")]
-        if self.devices.is_empty() {
+        #[cfg(not(windows))]
+        if self.window_only() {
             // Without evdev access CPUI reports key presses and the modifiers held at that time.
             if let Some(sc) = input.shortcuts.first() {
                 let k = match sc.key {
@@ -296,8 +300,8 @@ const KEY_CODES: &[(&str, u16, usize)] = &[
     ("menu", 127, 93),
 ];
 
-#[cfg(target_os = "linux")]
-fn linux_key(code: u16) -> Option<&'static str> {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn linux_key(code: u16) -> Option<&'static str> {
     KEY_CODES
         .iter()
         .find(|entry| entry.1 == code)

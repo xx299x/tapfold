@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 mod win32;
 #[cfg(target_os = "linux")]
 pub use crate::applications::gnome::{icon, windows};
+#[cfg(target_os = "macos")]
+pub use crate::macos::{activate, fullscreen, icon, windows};
 #[cfg(windows)]
 pub use win32::{activate, fullscreen, icon, windows};
 
@@ -341,7 +343,7 @@ impl Target {
 pub fn default_name(t: &Target) -> String {
     #[cfg(target_os = "linux")]
     let name = crate::applications::gnome::display_name(&t.desktop);
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     let name: Option<String> = None;
     name.as_deref()
         .unwrap_or_else(|| label(t))
@@ -410,7 +412,10 @@ fn upgrade_keeps_legacy_bindings_and_respects_an_empty_collector() -> Result<()>
     let mut state = State::default();
     state.profile.set(0, "f1", "");
     let target = Target {
+        #[cfg(not(target_os = "macos"))]
         class: "LegacyClass".into(),
+        #[cfg(target_os = "macos")]
+        desktop: "/Applications/LegacyClass.app".into(),
         command: "example --local".into(),
         ..Default::default()
     };

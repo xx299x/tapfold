@@ -10,6 +10,9 @@ mod platform;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod platform;
 pub use panel::Panel;
 pub use platform::list;
 

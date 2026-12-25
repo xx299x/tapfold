@@ -60,7 +60,7 @@ impl Entry {
         } else {
             self.desktop.clone()
         };
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         let desktop = self.desktop.clone();
         Target {
             desktop,
@@ -94,6 +94,10 @@ impl Entry {
     }
 
     pub fn available(target: &Target) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            std::path::Path::new(&target.desktop).is_dir()
+        }
         #[cfg(windows)]
         {
             local_exe(&target.desktop) && std::path::Path::new(&target.desktop).is_file()
@@ -127,7 +131,7 @@ impl Catalog {
                     name: f.name.clone(),
                     #[cfg(windows)]
                     desktop: portable(&f.target.desktop),
-                    #[cfg(target_os = "linux")]
+                    #[cfg(not(windows))]
                     desktop: f.target.desktop.clone(),
                     class: f.target.class.clone(),
                     mode: f.target.mode,
@@ -224,6 +228,8 @@ mod tests {
                 name: "Notes".to_owned(),
                 desktop: if cfg!(windows) {
                     r"C:\nonexistent-tapfold\Notes.exe"
+                } else if cfg!(target_os = "macos") {
+                    "/Applications/MissingTapfoldNotes.app"
                 } else {
                     "missing-tapfold-notes.desktop"
                 }

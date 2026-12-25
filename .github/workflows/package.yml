@@ -33,7 +33,7 @@ jobs:
             [[ "$GITHUB_REF_NAME" == "v$version" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           fi
           jq -r '.binaries[] | "\(.sha256)  vendor/kanata/\(.path)"' vendor/kanata/manifest.json | sha256sum -c -
-          if git ls-files | grep -Ei '(^|/)(\.env(\..*)?|linux\.json|windows\.json|superkey\.json|.*\.(pem|pfx|key|log|kdbx|kdb))$'; then exit 1; fi
+          if git ls-files | grep -Ei '(^|/)(\.env(\..*)?|(tapfold-)?macos(-apps)?\.json|linux\.json|windows\.json|superkey\.json|.*\.(pem|pfx|key|log|kdbx|kdb))$'; then exit 1; fi
       - name: Scan for secrets
         run: |
           set -euo pipefail
@@ -120,9 +120,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo test --locked --release --target aarch64-apple-darwin
+      - run: packaging/macos.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: installer-macOS
+          path: dist/Tapfold-macOS-universal.zip
+          if-no-files-found: error
+
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [audit, build]
+    needs: [audit, build, macos]
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 10
@@ -141,7 +160,7 @@ jobs:
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/contents/assets/release.pub?ref=$GITHUB_SHA" --jq .content | base64 -d > ../key.hex
-          sha256sum Tapfold-linux-amd64.deb Tapfold-windows-x64-setup.exe > SHA256SUMS
+          sha256sum Tapfold-linux-amd64.deb Tapfold-windows-x64-setup.exe Tapfold-macOS-universal.zip > SHA256SUMS
           jq -n --arg version "${GITHUB_REF_NAME#v}" --arg linux "$(awk 'NR==1 {print $1}' SHA256SUMS)" --arg windows "$(awk 'NR==2 {print $1}' SHA256SUMS)" \
             '{version:$version,linux:$linux,windows:$windows}' > tapfold-update.json
       - name: Sign and verify Ed25519 manifest
@@ -155,7 +174,7 @@ jobs:
           openssl pkey -in <(printf '%s\n' "$RELEASE_KEY") -pubout -out ../public.pem
           test "$(openssl pkey -pubin -in ../public.pem -outform DER | tail -c 32 | xxd -p -c 32)" = "$(cat ../key.hex)"
           openssl pkeyutl -verify -rawin -pubin -inkey ../public.pem -in tapfold-update.json -sigfile tapfold-update.sig
-      - name: Publish both installers atomically
+      - name: Publish installers atomically
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
@@ -163,6 +182,6 @@ jobs:
         run: |
           set -euo pipefail
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Tapfold $GITHUB_REF_NAME" \
-            --notes "Windows x64 请下载 setup.exe，Linux x64（Debian / Ubuntu）请下载 .deb。安装前请核对 SHA256SUMS。更新器会验证 Ed25519 签名和安装包摘要。" \
-            Tapfold-linux-amd64.deb Tapfold-windows-x64-setup.exe SHA256SUMS tapfold-update.json tapfold-update.sig
+            --notes "Windows x64 请下载 setup.exe，Linux x64（Debian / Ubuntu）请下载 .deb。macOS 13+ 通用预览包为 .zip，未公证，需手动更新。安装前请核对 SHA256SUMS。更新器会验证 Ed25519 签名和安装包摘要。" \
+            Tapfold-linux-amd64.deb Tapfold-windows-x64-setup.exe Tapfold-macOS-universal.zip SHA256SUMS tapfold-update.json tapfold-update.sig
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

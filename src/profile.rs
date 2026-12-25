@@ -159,6 +159,15 @@ impl Profile {
 }
 
 pub const OS: &str = std::env::consts::OS;
+pub const SYSTEMS: [(&str, &str); 3] = [
+    ("windows", "Windows"),
+    ("linux", "Linux"),
+    ("macos", "macOS"),
+];
+pub fn sources() -> impl Iterator<Item = (&'static str, &'static str)> {
+    SYSTEMS.into_iter().filter(|(id, _)| *id != OS)
+}
+#[cfg(test)]
 pub const OTHER_OS: &str = if cfg!(windows) { "linux" } else { "windows" };
 pub const DELAYS: [(u16, &str); 4] = [
     (150, "150 ms · 灵敏"),
@@ -428,6 +437,23 @@ impl Profile {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        if full {
+            for map in
+                std::iter::once(&mut p.space).chain(p.layers.iter_mut().map(|l| &mut l.bindings))
+            {
+                for action in map.values_mut() {
+                    *action = match action.as_str() {
+                        "shortcut:Ctrl+Shift+Left" => "shortcut:Alt+Shift+Left".into(),
+                        "shortcut:Ctrl+Shift+Right" => "shortcut:Alt+Shift+Right".into(),
+                        "shortcut:Alt+Left" => "shortcut:Super+[".into(),
+                        "shortcut:Alt+Right" => "shortcut:Super+]".into(),
+                        _ => action.replace("shortcut:Ctrl+", "shortcut:Super+"),
+                    };
+                }
+            }
+            p.set(1, "a", "M-e");
+        }
         p
     }
 
@@ -542,8 +568,11 @@ impl Profile {
         Ok(i)
     }
     // Explicit cross-platform import only. Ordinary sync still requires the host OS.
-    pub fn copy_keyboard(mut self, local: &State) -> Result<Self> {
-        ensure!(self.platform == OTHER_OS, "来源文件的系统标识不匹配");
+    pub fn copy_keyboard(mut self, local: &State, from: &str) -> Result<Self> {
+        ensure!(
+            self.platform == from && sources().any(|(id, _)| id == from),
+            "来源文件的系统标识不匹配"
+        );
         self.platform = OS.to_owned();
         self.validate()?;
         self.controls = local.profile.controls.clone();

@@ -24,7 +24,7 @@ const HELP: &str = r#"Tapfold
   tapfold window recall REF            唤起收藏
   tapfold window remove REF [--detach] 删除收藏，已绑定时需确认解除
   tapfold bind spc f1 window-add       将收藏入口设置为 Space + F1
-  tapfold bind LAYER KEY --app ID      绑定 .desktop 文件名或 Windows EXE 绝对路径
+  tapfold bind LAYER KEY --app ID      绑定 .desktop 文件名、.app 或 EXE 绝对路径
   tapfold status                       查看本机配置与同步状态
   tapfold actions                      列出按键和常用动作
   tapfold config get                   导出可同步的 JSON
@@ -64,7 +64,7 @@ const HELP: &str = r#"Tapfold
   tapfold update download              下载并核验新版安装包
   tapfold update install               校验后启动系统安装流程
   tapfold sync status                  本地同步信息，不联网
-  tapfold sync copy-from linux|windows [ID] [--apply]  预览或复制另一系统的键盘方案
+  tapfold sync copy-from linux|windows|macos [ID] [--apply]  预览或复制另一系统的键盘方案
   tapfold sync pull [ID] [--apply]     默认只预览，--apply 才会替换
   tapfold sync apps                    本地预览要同步的本系统收藏、应用名和路径
   tapfold sync push [ID|--new] [--apps] 加 --apps 一起上传本系统收藏、名称和路径
@@ -237,13 +237,17 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
         }
         ["update", "auto", flag @ ("on" | "off")] => {
             ensure!(prev.is_some(), "请先完成首次设置");
+            ensure!(
+                !cfg!(target_os = "macos") || *flag == "off",
+                "macOS 预览版请手动更新"
+            );
             s.auto_update = *flag == "on";
         }
         ["update", op @ ("check" | "download" | "install")] => return crate::update::cli(op),
         ["devices"] => {
             #[cfg(target_os = "linux")]
             let keyboards = backend::devices().into_iter().skip(1).collect::<Vec<_>>();
-            #[cfg(windows)]
+            #[cfg(not(target_os = "linux"))]
             let keyboards = ["系统键盘"];
             return Ok(
                 json!({"keyboard":keyboards,"mouse":crate::controls::list(true),"pad":crate::controls::list(false)}),
@@ -425,21 +429,18 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
             return Ok(json!(catalog));
         }
         ["sync", op @ ("push" | "pull" | "copy-from"), rest @ ..] => {
-            let copy = *op == "copy-from";
-            let rest = if copy {
-                let Some((system, rest)) = rest.split_first() else {
-                    bail!("请指定来源系统 {}", profile::OTHER_OS)
-                };
-                ensure!(
-                    *system == profile::OTHER_OS,
-                    "请指定另一系统 {}，同系统下载请用 sync pull",
-                    profile::OTHER_OS
-                );
-                rest
+            let (source, rest) = if *op == "copy-from" {
+                let (system, rest) = rest
+                    .split_first()
+                    .context("请指定来源系统 linux、windows 或 macos")?;
+                let (id, _) = profile::sources()
+                    .find(|(id, _)| id == system)
+                    .context("请指定另一系统 linux、windows 或 macos，同系统下载请用 sync pull")?;
+                (Some(id), rest)
             } else {
-                rest
+                (None, rest)
             };
-            let pull = *op == "pull" || copy;
+            let pull = *op == "pull" || source.is_some();
             let (rest, apps) = match rest {
                 [head @ .., "--apps"] if !pull => (head, true),
                 _ => (rest, false),
@@ -453,8 +454,7 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
                 ["--new"] if !pull => String::new(),
                 [id] if !id.trim().is_empty() && !id.starts_with('-') => id.to_string(),
                 _ => bail!(
-                    "请使用 sync push [ID|--new] [--apps]、sync pull [ID] [--apply] 或 sync copy-from {} [ID] [--apply]",
-                    profile::OTHER_OS
+                    "请使用 sync push [ID|--new] [--apps]、sync pull [ID] [--apply] 或 sync copy-from linux|windows|macos [ID] [--apply]"
                 ),
             };
             if !pull {
@@ -462,8 +462,8 @@ fn execute(root: &Path, args: &[&str]) -> Result<Value> {
             }
             let token = env::var("TAPFOLD_GIST_TOKEN").unwrap_or_default();
             let (reply, _) = cloud::run(
-                if copy {
-                    Job::CopyKeys
+                if let Some(from) = source {
+                    Job::CopyKeys(from)
                 } else if pull {
                     Job::Download
                 } else if rest == ["--new"] {

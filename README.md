@@ -2,7 +2,7 @@
 
 **轻按如常，长按展开。** 按住空格，让 E / S / D / F 变成方向键；松开，继续打字。用顺手的组合键编辑文字、切换窗口，也能配置鼠标与手柄。
 
-[下载最新版本](https://github.com/xx299x/tapfold/releases/latest) · [使用手册](docs/guide.md) · [推荐键位](docs/shortcuts.md) · [AI 配置指南](docs/ai-configuration.md)
+[官网](https://xx299x.github.io/tapfold-pages/) · [下载最新版本](https://github.com/xx299x/tapfold/releases/latest) · [使用手册](docs/guide.md) · [推荐键位](docs/shortcuts.md) · [AI 配置指南](docs/ai-configuration.md)
 
 ![Tapfold 可视化键盘编辑器](docs/keyboard.png)
 
@@ -10,6 +10,7 @@
 
 | 系统 | 下载 |
 | --- | --- |
+| macOS 13+，Apple 芯片 / Intel | [预览版安装和授权说明](docs/macos.md) |
 | Windows x64 | [下载安装程序](https://github.com/xx299x/tapfold/releases/latest/download/Tapfold-windows-x64-setup.exe) |
 | Debian / Ubuntu 系 Linux x64，glibc ≥ 2.39 | [下载 DEB](https://github.com/xx299x/tapfold/releases/latest/download/Tapfold-linux-amd64.deb)，运行 `sudo apt install ./Tapfold-linux-amd64.deb` |
 
@@ -47,7 +48,7 @@ tapfold layer list、tapfold actions，了解本机版本和现有键位。
 先给出修改前后的键位表，说明冲突并等我确认；优先用 tapfold bind
 逐项修改，不覆盖其他键位。不要猜测程序路径、窗口编号或 AI 软件快捷键。
 修改前用 config get 导出备份，完成后用 config check 验证，
-说明如何启用、暂停和撤回。不要自行开启同步、自启动或执行脚本。
+说明如何启用、暂停和撤回。不要自行同步配置、开启自启动或执行脚本。
 ```
 
 Tapfold 不内置 AI，也不会自动把配置发送给模型。[更多提示词、示例和撤回方式 →](docs/ai-configuration.md)
@@ -59,4 +60,8 @@ Tapfold 不内置 AI，也不会自动把配置发送给模型。[更多提示�
 - [构建与发布](docs/development.md)：Rust / CPUI、内置 Kanata、静态页面与发布流程。
 - [反馈问题](https://github.com/xx299x/tapfold/issues) · [第三方许可](THIRD-PARTY-NOTICES.txt)
 
-日常映射在本机运行。GitHub Gist 同步手动操作，自动更新可选开启。脚本、窗口标题与令牌保留在本机。
+日常映射在本机运行。GitHub Gist 同步由你手动操作，自动更新可选开启。脚本、窗口标题与令牌保留在本机。
+
+## 许可证
+
+Tapfold 原创代码、文档和网站采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。该许可证对 Anthropic 及其定义的相关方保留权利，属于源码可见许可。独立用户使用工具的条件见第 2(c) 条。第三方组件沿用[各自的许可证](THIRD-PARTY-NOTICES.txt)，包括独立运行的 [Kanata](vendor/kanata/LICENSE)。

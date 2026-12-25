@@ -12,4 +12,5 @@ for (const file of ['index.html', 'style.css', 'app.js']) {
 for (const [source, name] of [['assets/tapfold.png','tapfold.png'],['docs/favorites.png','favorites.png'],['docs/keyboard.png','keyboard.png']]) {
   await cp(path.join(root, source), path.join(output, 'assets', name));
 }
+await cp(path.join(root, 'LICENSE'), path.join(output,'LICENSE.txt'));
 console.log(`Static site built: ${output}`);

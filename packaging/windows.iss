@@ -2,7 +2,7 @@
 AppId=Tapfold
 AppName=Tapfold
 SetupIconFile=tapfold.ico
-AppVersion=0.2.4
+AppVersion=0.2.5
 DefaultDirName={localappdata}\Programs\Tapfold
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -15,6 +15,8 @@ SolidCompression=yes
 WizardStyle=modern
 
 [Files]
+Source: "..\LICENSE"; DestDir: "{app}"
+Source: "..\docs\*.md"; DestDir: "{app}\docs"
 Source: "..\target\release\tapfold.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\vendor\kanata\LICENSE"; DestDir: "{app}\kanata"
 Source: "..\vendor\kanata\GPL-3"; DestDir: "{app}\kanata"

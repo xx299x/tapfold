@@ -107,6 +107,7 @@ pub(crate) fn key_name(key: &str) -> String {
         "lsft" | "rsft" => "Shift",
         "lctl" | "rctl" => "Ctrl",
         "lalt" | "ralt" => "Alt",
+        "lmet" | "rmet" if cfg!(target_os = "macos") => "Cmd",
         "lmet" | "rmet" => "Meta",
         "ret" => "Enter",
         "scrlck" => "ScrLk",

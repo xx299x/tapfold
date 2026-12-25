@@ -1,6 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod applications;
 mod controls;
+#[cfg(any(test, target_os = "macos"))]
+mod mac_keys;
+#[cfg(target_os = "macos")]
+mod macos;
 mod sidebar;
 mod startup;
 mod studio;

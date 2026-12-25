@@ -12,9 +12,10 @@ install -Dm644 packaging/tapfold.svg "$dest/usr/share/icons/hicolor/scalable/app
 for f in LICENSE GPL-3 manifest.json; do
     install -Dm644 "vendor/kanata/$f" "$dest/usr/share/doc/tapfold/kanata/$f"
 done
+install -Dm644 LICENSE "$dest/usr/share/doc/tapfold/copyright"
 install -Dm644 README.md "$dest/usr/share/doc/tapfold/README.md"
 install -Dm644 THIRD-PARTY-NOTICES.txt "$dest/usr/share/doc/tapfold/THIRD-PARTY-NOTICES.txt"
-for file in docs/*.png assets/*.png; do
+for file in docs/*.md docs/*.png assets/*.png; do
     install -Dm644 "$file" "$dest/usr/share/doc/tapfold/$file"
 done
 libc=$(objdump -T target/release/tapfold vendor/kanata/linux-x86_64/kanata | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1 | cut -d_ -f2)

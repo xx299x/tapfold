@@ -32,6 +32,9 @@ impl Default for Settings {
             "StarRail.exe",
             "Wuthering Waves.exe",
         ];
+        if cfg!(target_os = "macos") {
+            games = vec!["Minecraft", "Dota 2", "League of Legends"];
+        }
         if cfg!(target_os = "linux") {
             games.extend(["cs2", "dota2", "steam_app_730", "steam_app_570"]);
         }
@@ -132,7 +135,7 @@ impl Watch {
             #[cfg(target_os = "linux")]
             let mut detector = crate::applications::gnome::Fullscreen::default();
             loop {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 let names = crate::windows::fullscreen();
                 #[cfg(target_os = "linux")]
                 let names = detector.names();

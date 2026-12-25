@@ -23,13 +23,18 @@ use std::{
     time::Duration,
 };
 
-const SYSTEM: &str = if cfg!(windows) { "Windows" } else { "Linux" };
-const OTHER_SYSTEM: &str = if cfg!(windows) { "Linux" } else { "Windows" };
+const SYSTEM: &str = if cfg!(windows) {
+    "Windows"
+} else if cfg!(target_os = "macos") {
+    "macOS"
+} else {
+    "Linux"
+};
 const TABS: &[(usize, &str)] = &[(0, "键盘"), (3, "鼠标"), (4, "手柄"), (5, "窗口管理")];
 
 #[derive(Default)]
 struct SyncPanel {
-    copying: bool,
+    source: usize,
     keys_only: bool,
     advanced: bool,
     id: String,
@@ -357,7 +362,7 @@ impl Studio {
                     .take()
                     .unwrap()
                     .join()
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("同步进程异常退出")));
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("同步任务异常退出")));
                 match result {
                     Err(e) => self.report(Err(e), ""),
                     Ok((reply, warning)) => {
@@ -376,16 +381,14 @@ impl Studio {
                                     self.draft.synced_apps = next.synced_apps.clone();
                                     self.saved = next;
                                 }
-                                self.report(result, "已同步到 GitHub，其他电脑可用同一账号下载");
+                                self.report(result, "已备份到 GitHub，其他电脑可用同一账号下载");
                             }
                             Reply::Downloaded(id, p, source) => {
                                 let mut state = self.saved.clone();
-                                if let Some(apps) = &source.apps {
-                                    apps.import(&mut state, &p);
-                                }
-                                state.profile = p;
+                                state.replace_with_apps(p, false, source.apps.as_ref());
+                                let copying = source.copying;
                                 self.sync.pending = Some(Preview { id, source, state });
-                                self.notice(if self.sync.copying {
+                                self.notice(if copying {
                                     "已生成本机副本，请核对差异。确认后仅修改这台电脑。"
                                 } else {
                                     "已下载，请核对后再替换本地方案"
@@ -658,7 +661,7 @@ impl Studio {
                     .w_fill();
                 });
                 ui.text("容易误触？先用默认 200 ms，之后可在设置中调至 250 ms。请先退出其他键盘映射程序。").w_fill();
-                ui.text("所有设置默认保存在本机。云同步可在完成引导后自行开启。")
+                ui.text("所有设置默认保存在本机。需要跨电脑使用时，点击「同步」。")
                     .muted();
             }
         }
@@ -691,6 +694,8 @@ impl Studio {
     }
 
     fn device_panel(&mut self, ui: &mut Ui<'_>) {
+        #[cfg(target_os="macos")]
+        ui.text("在「系统设置 → 隐私与安全性 → 辅助功能」允许 Tapfold 控制键盘。功能键可能需要配合 Fn。").w_fill();
         #[cfg(windows)]
         ui.text("自动使用系统键盘。管理员窗口可能不响应映射。")
             .w_fill();
@@ -894,7 +899,11 @@ impl Studio {
                 .text_sm();
         });
         self.game_settings(ui);
+        #[cfg(target_os = "macos")]
+        ui.text("macOS 预览版请从 GitHub 手动更新。").muted();
+        #[cfg(not(target_os = "macos"))]
         let can_install = !self.dirty() && self.sync.task.is_none();
+        #[cfg(not(target_os = "macos"))]
         self.updates
             .settings(ui, &mut self.draft.auto_update, can_install);
         ui.heading("键盘与长按");
@@ -969,8 +978,13 @@ impl Studio {
             ui.separator();
         }
         ui.text(format_args!(
-            "Tapfold {}  ·  Kanata 1.11.0  ·  {}",
+            "Tapfold {}  ·  {}  ·  {}",
             env!("CARGO_PKG_VERSION"),
+            if cfg!(target_os = "macos") {
+                "Core Graphics"
+            } else {
+                "Kanata 1.11.0"
+            },
             self.root.display()
         ))
         .text_sm()
@@ -979,7 +993,6 @@ impl Studio {
     }
 
     fn submit(&mut self, ui: &mut Ui<'_>, job: Job) {
-        self.sync.copying = matches!(job, Job::CopyKeys);
         let saved = self.saved.clone();
         let id = self.sync.id.clone();
         let token = if matches!(job, Job::Forget) {
@@ -1020,155 +1033,104 @@ impl Studio {
     fn cloud_panel(&mut self, ui: &mut Ui<'_>) {
         let busy = self.sync.task.is_some();
         let blocked = busy || self.dirty();
+        let sources: Vec<_> = crate::profile::sources().collect();
+        let (_, other) = sources[self.sync.source];
+        let status = if self.saved.gist.is_empty() {
+            "尚未关联 Gist"
+        } else if self.saved.matches_sync() {
+            "与上次同步一致"
+        } else {
+            "本机有改动"
+        };
         ui.row().w_fill().items_center().gap(12).children(|ui| {
-            ui.title("账号同步");
+            ui.title("同步");
             ui.badge(SYSTEM);
+            ui.text(status).text_sm().muted();
             ui.spacer();
-            ui.text(if self.saved.matches_sync() {
-                "与上次同步一致"
-            } else if self.saved.gist.is_empty() {
-                "尚未关联"
-            } else {
-                "本地有未同步修改"
-            })
-            .muted();
-        });
-        ui.card().w_fill().p(20).gap(14).children(|ui| {
-            ui.row().w_fill().gap(12).items_center().children(|ui| {
-                ui.icon(IconName::Cloud).size(21);
-                ui.heading("GitHub Gist");
-                ui.spacer();
-                if ui
+            if self.sync.pending.is_none()
+                && ui
                     .button(if self.sync.advanced {
-                        "收起高级设置"
+                        "收起设置"
                     } else {
-                        "高级设置"
+                        "连接设置"
                     })
                     .ghost()
                     .disabled(busy)
                     .clicked()
-                {
-                    self.sync.advanced = !self.sync.advanced;
-                }
-            });
-            ui.text("一个账号共用一份非公开 Gist。Windows 和 Linux 分别保存键位和应用清单。")
-                .w_fill();
-            ui.text_input(&mut self.sync.token)
-                .password()
-                .w_fill()
-                .placeholder("GitHub 令牌，需 Gists 权限。留空使用本机钥匙串")
-                .disabled(busy);
-            ui.row().w_fill().items_center().gap(12).children(|ui| {
-                ui.checkbox(&mut self.sync.remember, "同步成功后将令牌保存到系统钥匙串")
-                    .disabled(busy);
-                ui.spacer();
-                if ui.button("清除本机令牌").ghost().disabled(busy).clicked() {
-                    self.submit(ui, Job::Forget);
-                }
-            });
+            {
+                self.sync.advanced = !self.sync.advanced;
+            }
+        });
+        if busy {
+            ui.text("正在处理同步请求…").muted();
+        } else if blocked {
+            ui.text("请先保存或撤销本机修改，再同步。").muted();
+        }
+        if self.sync.pending.is_none() {
             if self.sync.advanced {
-                ui.row().w_fill().items_center().gap(12).children(|ui| {
-                    ui.text("Gist ID");
-                    if ui
-                        .text_input(&mut self.sync.id)
-                        .placeholder("留空自动查找，多份配置时可指定 ID")
+                ui.card().w_fill().p(18).gap(12).children(|ui| {
+                    ui.heading("GitHub Gist");
+                    ui.text_input(&mut self.sync.token)
+                        .password()
                         .w_fill()
-                        .disabled(busy)
-                        .changed()
-                    {
-                        self.sync.pending = None;
-                    }
-                    if ui
-                        .button("复制 ID")
-                        .outline()
-                        .disabled(self.sync.id.is_empty())
-                        .clicked()
-                    {
-                        ui.copy_text(&self.sync.id);
-                        self.notice("已复制 Gist ID");
-                    }
-                    if ui.button("自动查找").ghost().disabled(busy).clicked() {
-                        self.sync.id.clear();
-                        self.sync.pending = None;
-                    }
+                        .placeholder("GitHub 令牌，需 Gists 权限。留空使用系统钥匙串")
+                        .disabled(busy);
+                    ui.row().w_fill().items_center().gap(12).children(|ui| {
+                        ui.checkbox(&mut self.sync.remember, "成功后保存到系统钥匙串")
+                            .disabled(busy);
+                        ui.spacer();
+                        if ui.button("清除本机令牌").ghost().disabled(busy).clicked() {
+                            self.submit(ui, Job::Forget);
+                        }
+                    });
+                    ui.row().w_fill().items_center().gap(10).children(|ui| {
+                        ui.text("Gist ID");
+                        ui.text_input(&mut self.sync.id)
+                            .placeholder("留空自动查找，有多份时指定 ID")
+                            .w_fill()
+                            .disabled(busy);
+                        if ui
+                            .button("复制 ID")
+                            .outline()
+                            .disabled(self.sync.id.is_empty())
+                            .clicked()
+                        {
+                            ui.copy_text(&self.sync.id);
+                            self.notice("已复制 Gist ID");
+                        }
+                        if ui.button("自动查找").ghost().disabled(busy).clicked() {
+                            self.sync.id.clear();
+                        }
+                    });
                 });
             }
-            ui.separator();
-            ui.checkbox(
-                &mut self.sync.keys_only,
-                "仅上传方案和收藏编号，不更新应用路径",
-            )
-            .disabled(busy);
-            ui.text("完整上传包含本系统全部收藏、名称和应用路径。知道 Gist 链接的人也能查看。")
-                .w_fill()
-                .muted()
-                .text_sm();
-            ui.row().w_fill().gap(10).items_center().children(|ui| {
-                if ui
-                    .button("下载并预览")
-                    .primary()
-                    .disabled(blocked)
-                    .clicked()
-                {
-                    self.submit(ui, Job::Download);
-                }
-                if ui
-                    .button(if self.sync.keys_only {
-                        "仅上传方案"
-                    } else {
-                        "上传方案和收藏"
-                    })
-                    .outline()
-                    .disabled(blocked)
-                    .clicked()
-                {
-                    self.submit(ui, Job::Upload(!self.sync.keys_only));
-                }
-                if ui
-                    .button(format_args!("从 {OTHER_SYSTEM} 复制键位"))
-                    .outline()
-                    .disabled(blocked)
-                    .clicked()
-                {
-                    self.submit(ui, Job::CopyKeys);
-                }
-                if busy {
-                    ui.text("正在连接 GitHub…").muted();
-                } else if blocked {
-                    ui.text("请先保存或撤销本地修改").muted();
+            ui.card().w_fill().p(20).gap(14).children(|ui|{
+                ui.heading("同步本机方案");
+                ui.text(format!("在 {SYSTEM} 电脑间同步键盘、鼠标、手柄和窗口收藏。下载后先预览，再决定是否替换。")).w_fill();
+                ui.checkbox(&mut self.sync.keys_only,"仅上传方案，不更新应用清单").disabled(busy);
+                ui.text(if self.sync.keys_only {"保留云端已有的应用清单。方案仍包含收藏编号和你选择公开的名称。"}else{"上传包含应用名称和路径，知道 Gist 链接的人也能查看。本机命令和窗口标题不上传。"}).w_fill().text_sm().muted();
+                ui.row().gap(12).items_center().children(|ui|{
+                    if ui.button("上传本机方案").primary().disabled(blocked).clicked(){self.submit(ui, Job::Upload(!self.sync.keys_only));}
+                    if ui.button("下载并预览").outline().disabled(blocked).clicked(){self.submit(ui, Job::Download);}
+                });
+            });
+            ui.row().w_fill().items_center().gap(12).children(|ui| {
+                ui.text("从其他系统复制键位");
+                let items = [(0usize, sources[0].1), (1, sources[1].1)];
+                ui.select(&mut self.sync.source, &items)
+                    .w(150)
+                    .disabled(busy);
+                ui.text(format!("→  {SYSTEM}")).muted();
+                ui.spacer();
+                if ui.button("预览键位").outline().disabled(blocked).clicked() {
+                    self.submit(ui, Job::CopyKeys(sources[self.sync.source].0));
                 }
             });
-            ui.text(if self.sync.id.trim().is_empty() {
-                "自动查找账号已有方案。首次上传时，若没有匹配项才会新建 Gist。"
-            } else {
-                "使用已关联的 Gist。更换账号可在高级设置中选择自动查找。"
-            })
-            .text_sm()
-            .muted()
-            .w_fill();
-        });
-        ui.heading("同步范围");
-        ui.text(format_args!(
-            "{}  ·  键层、快捷键、鼠标和手柄映射、摇杆参数",
-            cloud::filename()
-        ))
-        .w_fill();
-        ui.text("跨系统复制仅替换键盘层、键位和长按时间。保留本机鼠标、手柄和应用清单，应用和命令需要在本机设置。").muted().w_fill();
-        ui.text("设备、启动设置、令牌、窗口标题和命令正文不上传。")
-            .muted()
-            .w_fill();
-        ui.row().w_fill().items_center().gap(10).children(|ui| {
-            if let Some(p) = &self.saved.backup
-                && ui
-                    .button("恢复上次替换前的方案")
-                    .outline()
-                    .disabled(blocked)
-                    .clicked()
-            {
-                let result = self.replace(p.clone(), None);
-                self.report(result, "已恢复备份，键盘已暂停");
-            }
-        });
+            ui.text("只复制键盘层、键位和长按时间。保留本机鼠标、手柄和应用收藏。")
+                .muted()
+                .text_sm()
+                .w_fill();
+        }
         if let Some(Preview {
             id,
             source,
@@ -1176,36 +1138,68 @@ impl Studio {
         }) = self.sync.pending.clone()
         {
             let p = &preview.profile;
-            ui.card().w_fill().gap(10).children(|ui| {
-                ui.heading(format_args!(
-                    "{}   ·   {} ms   ·   空格层 {} 项   ·   Caps 层 {} 项",
-                    if self.sync.copying {format!("{OTHER_SYSTEM} → {SYSTEM} 键盘副本")} else {format!("{SYSTEM} 云端方案")},
-                    p.hold_ms,
-                    p.space.len(),
-                    p.caps.len()
-                ));
+            ui.card().w_fill().p(18).gap(10).children(|ui| {
+                ui.row().w_fill().items_center().gap(12).children(|ui| {
+                    ui.heading(if source.copying {
+                        "跨系统键位预览"
+                    } else {
+                        "下载预览"
+                    });
+                    ui.badge(if source.copying {
+                        format!("{other} → {SYSTEM}")
+                    } else {
+                        SYSTEM.to_owned()
+                    });
+                    ui.spacer();
+                    ui.text(format!("{} ms", p.hold_ms)).text_sm().muted();
+                });
+                ui.text(if source.copying {
+                    "确认后只替换本机键盘设置。其他设备和窗口收藏不会被覆盖。"
+                } else {
+                    "确认前请检查键位变化和应用关联。确认后才会写入本机。"
+                })
+                .w_fill();
                 ui.text(format!(
-                    "{} 个窗口收藏，{} 个需要关联本机应用",
+                    "{} 个窗口收藏，{} 个需要重新关联本机应用",
                     p.windows.len(),
                     p.windows
                         .keys()
                         .filter(|id| !preview.favorites.contains_key(*id))
                         .count()
                 ))
+                .text_sm()
                 .muted();
-                if self.sync.copying {
-                    ui.text("同一层、同一按键已关联的应用和本机命令优先保留。关联新应用后，同组键位一起生效。修改后可单独上传本系统方案。").w_fill().muted();
-                }
-                if let Some(apps)=&source.apps {
-                    ui.text("请核对应用路径。已关联且可用的本机路径优先保留，缺少的程序可稍后关联。").w_fill().muted();
-                    for (key,entry) in &apps.entries {
+                if let Some(apps) = &source.apps {
+                    ui.heading("应用清单");
+                    ui.text("以下是云端路径。可用的本机关联优先保留。")
+                        .text_sm()
+                        .muted()
+                        .w_fill();
+                    for (key, entry) in &apps.entries {
                         if p.windows.contains_key(key) {
-                            let info=if entry.desktop.is_empty(){&entry.class}else{&entry.desktop};
-                            ui.text(format!("{}  ·  {}  ·  {}",preview.favorite_name(key),info,if preview.favorites.contains_key(key){"已匹配"}else{"待关联"})).text_sm().w_fill();
+                            let info = if entry.desktop.is_empty() {
+                                &entry.class
+                            } else {
+                                &entry.desktop
+                            };
+                            ui.text(format!(
+                                "{} · {} · {}",
+                                preview.favorite_name(key),
+                                info,
+                                if preview.favorites.contains_key(key) {
+                                    "已匹配"
+                                } else {
+                                    "待关联"
+                                }
+                            ))
+                            .text_sm()
+                            .w_fill();
                         }
                     }
                 }
+                ui.heading("键位变化");
                 let old = &self.saved.profile;
+                let mut changed = 0;
                 for layer in 0..p.count() {
                     let prior = old.find(p.trigger(layer));
                     let changes: Vec<_> = self
@@ -1220,17 +1214,32 @@ impl Studio {
                                 "{} → {}",
                                 key_name(k),
                                 if let Some(id) = crate::windows::reference(v) {
-                                    p.windows.get(id).filter(|s|!s.is_empty()).map(String::as_str)
-                                        .unwrap_or_else(||preview.favorite_name(id))
-                                } else if v=="local" && !self.saved.commands.contains_key(&format!("{}:{k}",p.trigger(layer))) {
+                                    p.windows
+                                        .get(id)
+                                        .filter(|s| !s.is_empty())
+                                        .map(String::as_str)
+                                        .unwrap_or_else(|| preview.favorite_name(id))
+                                } else if v == "local"
+                                    && !self
+                                        .saved
+                                        .commands
+                                        .contains_key(&format!("{}:{k}", p.trigger(layer)))
+                                {
                                     "待设置命令"
-                                } else {v.strip_prefix("shortcut:").unwrap_or_else(|| label(v))}
+                                } else {
+                                    if v.is_empty() {
+                                        "恢复原键"
+                                    } else {
+                                        v.strip_prefix("shortcut:").unwrap_or_else(|| label(v))
+                                    }
+                                }
                             )
                         })
                         .collect();
                     if !changes.is_empty() || prior.is_none_or(|n| old.name(n) != p.name(layer)) {
-                        ui.text(format_args!(
-                            "{} · {}   {}",
+                        changed += 1;
+                        ui.text(format!(
+                            "{} · {}  {}",
                             p.name(layer),
                             key_name(p.trigger(layer)),
                             changes.join("，")
@@ -1238,58 +1247,75 @@ impl Studio {
                         .w_fill();
                     }
                 }
-                for l in &old.layers {
-                    if p.find(&l.trigger).is_none() {
-                        ui.text(format_args!("移除键层  {}", l.name));
+                for layer in &old.layers {
+                    if p.find(&layer.trigger).is_none() {
+                        changed += 1;
+                        ui.text(format!("移除键层 · {}", layer.name)).w_fill();
                     }
                 }
-                if p.controls != self.saved.profile.controls {
-                    ui.heading("云端鼠标和手柄方案");
-                    ui.text(format_args!(
-                        "摇杆 {:?}，死区 {}%，速度 {}，精细模式 {}%",
-                        p.controls.sticks,
-                        p.controls.dead_zone,
-                        p.controls.speed,
-                        p.controls.precision
-                    ));
-                    for (trigger, layer) in &p.controls.layers {
-                        ui.text(format_args!(
-                            "{}  ·  按住 {:?}  {}",
-                            layer.name,
-                            trigger,
-                            layer
-                                .sticks
-                                .map(|v| format!("摇杆 {v:?}"))
-                                .unwrap_or_default()
-                        ));
-                    }
-                    for b in &p.controls.bindings {
-                        ui.text(format_args!(
-                            "{:?} + {:?} → {} （{}）",
-                            b.prefix,
-                            b.button,
-                            b.output,
-                            if b.tap { "点按" } else { "按住" }
-                        ));
-                    }
+                if p.hold_ms != old.hold_ms || p.caps_ms != old.caps_ms {
+                    changed += 1;
+                    ui.text(format!(
+                        "长按时间 {} → {} ms，Caps Lock {} → {} ms",
+                        old.hold_ms,
+                        p.hold_ms,
+                        old.caps_ms.unwrap_or(old.hold_ms),
+                        p.caps_ms.unwrap_or(p.hold_ms)
+                    ))
+                    .w_fill();
                 }
-                ui.text("替换会暂停键盘与鼠标和手柄，并在本机保留一份替换前的方案。")
-                    .muted();
+                if old.controls != p.controls {
+                    ui.text(format!(
+                        "将替换鼠标和手柄方案，绑定数 {} → {}，摇杆死区 {}% → {}%",
+                        old.controls.bindings.len(),
+                        p.controls.bindings.len(),
+                        old.controls.dead_zone,
+                        p.controls.dead_zone
+                    ))
+                    .w_fill();
+                }
+                if changed == 0 {
+                    ui.text("键盘层和键位没有变化。").text_sm().muted();
+                }
+                ui.separator();
                 ui.row().gap(12).children(|ui| {
                     if ui
-                        .button(if self.sync.copying {"确认复制到本机"} else {"确认替换本地方案"})
+                        .button(if source.copying {
+                            "确认复制键位"
+                        } else {
+                            "确认替换本机方案"
+                        })
                         .primary()
                         .disabled(blocked)
                         .clicked()
                     {
                         let result = self.replace(p.clone(), Some((id, source)));
-                        self.report(result, "已保存至本机。请检查键位、关联应用，再启用映射。");
+                        self.report(result, "已保存到本机。请检查键位和应用关联，再启用映射。");
                     }
-                    if ui.button("取消").ghost().clicked() {
+                    if ui.button("取消预览").ghost().clicked() {
                         self.sync.pending = None;
                         self.message.clear();
                     }
                 });
+            });
+        }
+        if self.sync.pending.is_none()
+            && let Some(p) = self.saved.backup.clone()
+        {
+            ui.row().w_fill().items_center().gap(10).children(|ui| {
+                ui.text("最近一次替换前的方案已保留在本机。")
+                    .text_sm()
+                    .muted();
+                ui.spacer();
+                if ui
+                    .button("撤回最近替换")
+                    .outline()
+                    .disabled(blocked)
+                    .clicked()
+                {
+                    let result = self.replace(p.clone(), None);
+                    self.report(result, "已撤回最近一次替换，映射已暂停。");
+                }
             });
         }
     }
@@ -1302,8 +1328,10 @@ impl App for Studio {
         {
             self.cancel_capture();
         }
-        self.updates
-            .poll(self.onboarding.is_none() && self.saved.auto_update, app);
+        self.updates.poll(
+            !cfg!(target_os = "macos") && self.onboarding.is_none() && self.saved.auto_update,
+            app,
+        );
         if self.updates.installed {
             let active = self.active();
             #[cfg(target_os = "linux")]

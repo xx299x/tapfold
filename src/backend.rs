@@ -1,10 +1,18 @@
-use crate::profile::{BASE, COMBOS, MODIFIERS, State, combo_title, output};
-use anyhow::{Context, Result, bail, ensure};
+#[cfg(target_os = "macos")]
+pub use crate::macos::{Engine, check};
+#[cfg(not(target_os = "macos"))]
+use crate::profile::{BASE, MODIFIERS, combo_title, output};
+use crate::profile::{COMBOS, State};
+#[cfg(not(target_os = "macos"))]
+use anyhow::bail;
+use anyhow::{Context, Result, ensure};
+use std::process::{Command, Stdio};
+#[cfg(not(target_os = "macos"))]
 use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Child,
     time::{Duration, Instant},
 };
 #[cfg(windows)]
@@ -15,6 +23,7 @@ const BIN: &[u8] = include_bytes!("../vendor/kanata/linux-x86_64/kanata");
 #[cfg(all(windows, target_arch = "x86_64"))]
 const BIN: &[u8] = include_bytes!("../vendor/kanata/windows-x86_64/kanata.exe");
 
+#[cfg(not(target_os = "macos"))]
 fn binary(root: &Path) -> Result<PathBuf> {
     let dir = root.join("bin").join("1.11.0");
     fs::create_dir_all(&dir)?;
@@ -226,6 +235,7 @@ pub fn grant(choice: &str, paths: &[String]) -> Result<()> {
 fn keyboard_list(paths: &[String]) -> String {
     format!("({})", paths.join(" "))
 }
+#[cfg(not(target_os = "macos"))]
 fn render(state: &State, event: Option<&str>) -> Result<String> {
     state.validate()?;
     let p = &state.profile;
@@ -405,7 +415,7 @@ pub fn run_target(cmd: &crate::applications::Local) -> Result<()> {
                 !app.desktop.is_empty() || !app.class.is_empty(),
                 "请先绑定一个窗口"
             );
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             if !app.desktop.is_empty() {
                 return crate::windows::activate(app);
             }
@@ -431,6 +441,7 @@ pub fn run_target(cmd: &crate::applications::Local) -> Result<()> {
     #[cfg(unix)]
     {
         shell.arg("-c").arg(cmd);
+        #[cfg(target_os = "linux")]
         if !cmd.starts_with("/usr/bin/tapfold desktop action ") {
             return crate::launch::start(shell, desktop);
         }
@@ -456,6 +467,7 @@ pub fn run_target(cmd: &crate::applications::Local) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
 fn spawn(root: &Path, cfg: &str, check: bool) -> Result<Child> {
     let mut cmd = Command::new(binary(root)?);
     cmd.args(["--cfg-stdin", "--no-wait"])
@@ -508,6 +520,7 @@ fn spawn(root: &Path, cfg: &str, check: bool) -> Result<Child> {
     Ok(child)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn validate(root: &Path, cfg: &str) -> Result<()> {
     let result = spawn(root, cfg, true)?.wait_with_output()?;
     ensure!(
@@ -521,10 +534,12 @@ fn validate(root: &Path, cfg: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn check(root: &Path, p: &State) -> Result<()> {
     validate(root, &render(p, None)?)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn other_running() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -552,11 +567,13 @@ fn other_running() -> bool {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 pub struct Engine {
     child: Child,
     started: Instant,
 }
 
+#[cfg(not(target_os = "macos"))]
 impl Engine {
     pub fn start(root: &Path, p: &State, device: &str) -> Result<Self> {
         ensure!(
@@ -597,6 +614,7 @@ impl Engine {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 impl Drop for Engine {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -604,7 +622,7 @@ impl Drop for Engine {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 mod tests {
     use super::*;
     use crate::{
@@ -738,7 +756,7 @@ mod detection_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "macos")))]
 mod layer_tests {
     use super::*;
 

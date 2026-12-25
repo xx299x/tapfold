@@ -19,6 +19,29 @@ fn options() -> cpui::Options {
         .size(560, 555)
         .always_on_top(true)
 }
+// Button labels are not clipped by CPUI. Keep the shortcut column bounded
+// even for unusually long chords and device bindings.
+fn shortcut_summary(slots: &[String]) -> String {
+    let Some(first) = slots.first() else {
+        return "设置快捷键".into();
+    };
+    let key = first.replace(" + ", "+");
+    let summary = if slots.len() == 1 {
+        key
+    } else {
+        format!("{key}  +{}", slots.len() - 1)
+    };
+    if summary
+        .chars()
+        .map(|c| if c.is_ascii() { 1 } else { 2 })
+        .sum::<usize>()
+        <= 14
+    {
+        summary
+    } else {
+        format!("共 {} 个快捷键", slots.len())
+    }
+}
 fn behavior_label(mode: Option<Mode>) -> &'static str {
     match mode {
         None => "指定窗口",
@@ -724,14 +747,10 @@ impl Studio {
                             }
                         });
                         if ui
-                            .button(if keys.is_empty() {
-                                "设置快捷键"
-                            } else {
-                                &keys
-                            })
+                            .button(shortcut_summary(&slots))
                             .ghost()
                             .w(190)
-                            .tooltip(&keys)
+                            .tooltip(slots.join("\n"))
                             .clicked()
                         {
                             open = Some(Form::open(&self.draft, None, Some(id.into())));
@@ -839,6 +858,8 @@ impl Studio {
                 id: format!("abc:{idx}"),
                 desktop: if cfg!(windows) {
                     format!(r"C:\Demo\{name}.exe")
+                } else if cfg!(target_os = "macos") {
+                    format!("/Applications/{name}.app")
                 } else {
                     format!("{name}.desktop")
                 },
@@ -860,6 +881,13 @@ impl Studio {
                 self.draft
                     .bind(0, &(idx + 1).to_string(), &format!("window:{id}"), None);
             }
+            if idx == 1 && i == 21 {
+                for (trigger, key) in [("spc+shift", "f12"), ("super", "3"), ("super+shift", "f12")]
+                {
+                    let layer = self.draft.profile.find(trigger).unwrap();
+                    self.draft.bind(layer, key, &format!("window:{id}"), None);
+                }
+            }
             if idx == 0 {
                 self.windows.list = vec![w];
             }
@@ -874,10 +902,29 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shortcut_column_stays_bounded() {
+        let slots = [
+            "Space + 3",
+            "Space + Shift + F12",
+            "Super + 3",
+            "Super + Shift + F12",
+        ]
+        .map(String::from);
+        assert_eq!(shortcut_summary(&slots), "Space+3  +3");
+        assert_eq!(shortcut_summary(&slots[..1]), "Space+3");
+        assert_eq!(shortcut_summary(&[]), "设置快捷键");
+        assert_eq!(
+            shortcut_summary(&["Ctrl + Shift + Alt + PageDown".into()]),
+            "共 1 个快捷键"
+        );
+    }
     fn window(seq: u8) -> Window {
         Window {
             desktop: if cfg!(windows) {
                 r"C:\Demo\Browser.exe"
+            } else if cfg!(target_os = "macos") {
+                "/Applications/Browser.app"
             } else {
                 "org.example.Browser.desktop"
             }

@@ -75,3 +75,48 @@ pub fn register(root: &Path, on: bool) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+fn agent(root: &Path) -> Result<std::path::PathBuf> {
+    Ok(root
+        .parent()
+        .and_then(Path::parent)
+        .context("无法定位 Library 目录")?
+        .join("LaunchAgents/io.github.xx299x.tapfold.plist"))
+}
+#[cfg(target_os = "macos")]
+pub fn enabled(root: &Path) -> bool {
+    agent(root).is_ok_and(|p| p.is_file())
+}
+#[cfg(target_os = "macos")]
+pub fn register(root: &Path, on: bool) -> Result<()> {
+    use std::io::Write;
+    let path = agent(root)?;
+    if !on {
+        if path.try_exists()? {
+            std::fs::remove_file(path)?;
+        }
+        return Ok(());
+    }
+    let dir = path.parent().unwrap();
+    std::fs::create_dir_all(dir)?;
+    let exe = std::env::current_exe()?;
+    let exe = exe
+        .to_str()
+        .context("程序路径无效")?
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    writeln!(
+        file,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>io.github.xx299x.tapfold</string>
+<key>ProgramArguments</key><array><string>{exe}</string><string>--autostart</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>"#
+    )?;
+    file.persist(path)?;
+    Ok(())
+}

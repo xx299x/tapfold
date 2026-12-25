@@ -110,6 +110,11 @@ impl Local {
                                 .all(|c| c.is_ascii_hexdigit() || matches!(c, b'-' | b':'))),
                     "窗口标识无效"
                 );
+                #[cfg(target_os = "macos")]
+                ensure!(
+                    t.class.is_empty() && crate::mac_keys::app_path(&t.desktop),
+                    "请选择 Applications 目录下的 .app 应用"
+                );
                 #[cfg(windows)]
                 ensure!(
                     t.desktop.is_empty()

@@ -7,10 +7,13 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
+#[cfg(not(target_os = "macos"))]
+use std::process::Command;
+#[cfg(target_os = "macos")]
+const INSTALLER: &str = "Tapfold-macOS-universal.zip";
 const RELEASES: &str = "https://github.com/xx299x/tapfold/releases";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const PUBLIC_KEY: &str = include_str!("../assets/release.pub");
@@ -80,6 +83,10 @@ fn get(file: &str, limit: u64) -> Result<Vec<u8>> {
 }
 
 pub fn check() -> Result<Release> {
+    ensure!(
+        !cfg!(target_os = "macos"),
+        "macOS 预览版请从 GitHub 手动更新"
+    );
     let manifest = get("latest/download/tapfold-update.json", 4096)?;
     let sig = get("latest/download/tapfold-update.sig", 64)?;
     verify(&manifest, &sig, &decode(PUBLIC_KEY.trim())?)
@@ -126,6 +133,7 @@ impl Release {
     }
 
     pub fn install(&self, path: &Path) -> Result<()> {
+        ensure!(!cfg!(target_os = "macos"), "macOS 暂不支持自动安装");
         self.validate_file(path)?;
         #[cfg(target_os = "linux")]
         {

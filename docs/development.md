@@ -30,4 +30,4 @@ node site/build.mjs
 python3 -m http.server 4173 --directory target/site
 ```
 
-打开 `http://localhost:4173`。页面源码在 `site/`，构建结果在 `target/site/`。GitHub Pages 工作流会在 `main` 更新网页或文档时部署，也支持手动运行；启用仓库 Pages 的 GitHub Actions 来源后即可使用。网页发布与桌面版本发布相互独立。
+打开 `http://localhost:4173`。页面源码在 `site/`，构建结果在 `target/site/`。主仓库的工作流检查静态页。登录有权限的 gh 账号后，运行 `site/deploy.sh` 构建并推送到 [tapfold-pages](https://github.com/xx299x/tapfold-pages) 的 main 分支，GitHub Pages 从根目录发布。网站与安装包独立更新。

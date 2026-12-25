@@ -42,7 +42,7 @@ pub enum Job {
     Upload(bool),
     Create(bool),
     Download,
-    CopyKeys,
+    CopyKeys(&'static str),
     Forget,
 }
 pub enum Reply {
@@ -100,7 +100,7 @@ pub(crate) fn http_agent(redirects: u32, timeout: Duration) -> ureq::Agent {
     #[allow(deprecated)] // rustls 0.23 still supports ring as a TLS provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let builder = ureq::Agent::config_builder();
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let builder = builder.tls_config(
         ureq::tls::TlsConfig::builder()
             .provider(ureq::tls::TlsProvider::NativeTls)
@@ -140,9 +140,13 @@ impl<'a> Api<'a> {
                     continue;
                 }
                 let files = gist["files"].as_object().context("Gist 列表缺少文件信息")?;
-                if ["tapfold-linux.json", "tapfold-windows.json"]
-                    .iter()
-                    .any(|n| files.contains_key(*n))
+                if [
+                    "tapfold-linux.json",
+                    "tapfold-windows.json",
+                    "tapfold-macos.json",
+                ]
+                .iter()
+                .any(|n| files.contains_key(*n))
                 {
                     let id = gist["id"].as_str().context("Gist 缺少 ID")?;
                     validate_id(id)?;
@@ -152,7 +156,7 @@ impl<'a> Api<'a> {
             if list.len() < 100 {
                 ensure!(
                     found.len() <= 1,
-                    "账号有多份 Tapfold 配置，请在高级设置中指定要共用的 Gist ID（{}）",
+                    "账号有多份 Tapfold 配置，请在连接设置中指定要共用的 Gist ID（{}）",
                     found.into_iter().collect::<Vec<_>>().join("、")
                 );
                 return Ok(found.into_iter().next());
@@ -241,21 +245,21 @@ impl<'a> Api<'a> {
                 apps.validate()?;
                 Ok(Some(apps))
             };
-            if matches!(job, Job::Download | Job::CopyKeys) {
+            if matches!(job, Job::Download | Job::CopyKeys(_)) {
                 let read = |file: &Value| -> Result<Profile> {
                     ensure!(file["truncated"] != true, "云端配置过大，已拒绝读取");
                     Ok(serde_json::from_str(
                         file["content"].as_str().context("云端文件缺失")?,
                     )?)
                 };
-                if matches!(job, Job::CopyKeys) {
-                    let other = format!("tapfold-{}.json", crate::profile::OTHER_OS);
+                if let Job::CopyKeys(from) = job {
+                    let other = format!("tapfold-{from}.json");
                     let sibling = &doc["files"][&other];
                     ensure!(
                         !sibling.is_null(),
                         "没有找到 {other}，请先在来源系统上传方案"
                     );
-                    let copy = read(sibling)?.copy_keyboard(state)?;
+                    let copy = read(sibling)?.copy_keyboard(state, from)?;
                     // Reading a sibling file never acknowledges unseen changes in
                     // the destination file. A subsequent upload still checks it.
                     let baseline = if file.is_null() {
@@ -568,7 +572,17 @@ mod tests {
         } else {
             String::new()
         };
-        let class = if cfg!(windows) { "" } else { "Example" }.to_owned();
+        let desktop = if cfg!(target_os = "macos") {
+            "/System/Applications/Notes.app".into()
+        } else {
+            desktop
+        };
+        let class = if cfg!(target_os = "linux") {
+            "Example"
+        } else {
+            ""
+        }
+        .to_owned();
         state.profile.windows.insert(key.clone(), String::new());
         state.favorites.insert(
             key.clone(),
@@ -661,7 +675,7 @@ mod tests {
             json!({"content":serde_json::to_string(&foreign)?});
         let (url, t) = server(vec![data]);
         let Reply::Downloaded(id, p, source) =
-            Api::new(&url, "mock").sync(Job::CopyKeys, &local, ID)?
+            Api::new(&url, "mock").sync(Job::CopyKeys(crate::profile::OTHER_OS), &local, ID)?
         else {
             panic!()
         };
@@ -685,6 +699,8 @@ mod tests {
                 &crate::applications::Target {
                     desktop: if cfg!(windows) {
                         r"C:\Test.exe"
+                    } else if cfg!(target_os = "macos") {
+                        "/Applications/Test.app"
                     } else {
                         "Test.desktop"
                     }
